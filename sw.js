@@ -1,7 +1,7 @@
 // Guarda o app no aparelho para abrir rápido e funcionar sem internet.
 // Rede primeiro (para receber atualizações), cópia guardada se estiver sem internet.
-const CACHE = 'manicure-v7';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'store.js', 'importer.js', 'config.js', 'vendor/preact-htm.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'manicure-v8';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'store.js', 'importer.js', 'nota.js', 'config.js', 'vendor/preact-htm.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

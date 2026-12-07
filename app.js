@@ -8,6 +8,7 @@ import {
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
+import { readNota, MAX_PHOTOS } from './nota.js';
 
 const ACCENT = '#A3285F';
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -22,6 +23,7 @@ const P = {
   fin: 'M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18M16 15h2',
   wa: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-5A8 8 0 1 1 21 12z',
   plus: 'M12 5v14M5 12h14',
+  camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 10a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7z',
   close: 'M6 6l12 12M18 6L6 18',
   search: 'M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14zM20 20l-4-4',
   left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6',
@@ -948,12 +950,14 @@ function Caixa(ctx) {
 
     ${tab === 'gastos' ? html`
       <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Gastos em ${MONTHS[m - 1]}</span><strong class="big">${money(gTotal)}</strong><span class="small" style="color:#D9CFD4">Lucro do mês: ${money(total - gTotal)}</span></div></section>
-      <button class="btn primary" onClick=${() => open({ type: 'gasto' })}><${Icon} d=${P.plus} /> Lançar gasto</button>
-      <p class="muted small">Em breve: ler o QR code da nota fiscal para preencher sozinho.</p>
+      <div class="grid2">
+        <${PhotoPick} label="Ler por foto" onFiles=${(files) => open({ type: 'gasto', files })} />
+        <button class="btn ghost" onClick=${() => open({ type: 'gasto' })}><${Icon} d=${P.plus} /> Lançar à mão</button>
+      </div>
       ${gastos.length === 0 ? html`<p class="empty">Nenhum gasto neste mês.</p>` : null}
       ${gastos.map((p) => html`<button class="card line plain" key=${p.id} onClick=${() => open({ type: 'gasto', id: p.id })}>
         <span class="muted small w48">${ddmm(p.date)}</span>
-        <span class="grow col left"><strong class="small">${p.desc || p.cat}</strong><span class="muted tiny">${[p.cat, p.store, p.method].filter(Boolean).join(' · ')}</span></span>
+        <span class="grow col left"><strong class="small">${p.desc || p.cat}</strong><span class="muted tiny">${[p.cat, p.store, p.method, p.items && p.items.length ? p.items.length + (p.items.length === 1 ? ' item' : ' itens') : ''].filter(Boolean).join(' · ')}</span></span>
         <strong class="small">${money(num(p.amount))}</strong>
       </button>`)}` : null}`;
 }
@@ -994,33 +998,102 @@ function Analise({ data, paid, total, gTotal }) {
     <${Bars} title="De onde vêm os leads (todos)" rows=${oRows} fmt=${(r) => r.count + ' contato' + (r.count > 1 ? 's' : '') + ' · ' + (r.won === 1 ? '1 virou cliente' : r.won + ' viraram clientes')} />`;
 }
 
+// Botão que abre a câmera/fotos do iPhone e já começa a ler a nota.
+function PhotoPick({ label, cls, onFiles }) {
+  const pick = (e) => { const files = [...(e.target.files || [])]; e.target.value = ''; if (files.length) onFiles(files.slice(0, MAX_PHOTOS)); };
+  return html`<label class=${'btn file-pick ' + (cls || 'primary')}>
+    <input type="file" accept="image/*" multiple class="file-in" onChange=${pick} />
+    <${Icon} d=${P.camera} /> ${label}
+  </label>`;
+}
+
 function GastoForm({ data, s, close, update, toast }) {
   const g = s.id ? data.purchases.find((x) => x.id === s.id) : null;
-  const [f, setF] = useState(() => g ? { ...g, amount: fmt2(num(g.amount)) } : { desc: '', amount: '', date: today(), cat: 'Material', store: '', method: 'Pix' });
+  const [f, setF] = useState(() => g ? { ...g, amount: fmt2(num(g.amount)), items: (g.items || []).map((i) => ({ ...i, total: fmt2(i.total) })) } : { desc: '', amount: '', date: today(), cat: 'Material', store: '', method: 'Pix', items: [] });
   const [ask, setAsk] = useState(false);
+  const [scan, setScan] = useState(null); // { step } lendo | { error } | { done, notes, kind, sefaz }
   const set = (p) => setF((x) => ({ ...x, ...p }));
+  const setItem = (k, p) => setF((x) => ({ ...x, items: x.items.map((it, j) => (j === k ? { ...it, ...p } : it)) }));
+  const dup = f.nfce ? data.purchases.find((p) => p.nfce === f.nfce && (!g || p.id !== g.id)) : null;
+  const itemsSum = f.items.reduce((t, i) => t + num(i.total), 0);
+
+  const read = async (files) => {
+    setScan({ step: 'Preparando as fotos…' });
+    try {
+      const r = await readNota(files, (step) => setScan({ step }));
+      setF((x) => ({
+        ...x,
+        amount: r.total ? fmt2(r.total) : x.amount,
+        date: r.date || x.date,
+        store: r.store || x.store,
+        method: r.method || x.method,
+        cat: r.cat || x.cat,
+        desc: r.desc || x.desc,
+        items: r.items.map((i) => ({ ...i, total: fmt2(i.total) })),
+        nfce: r.nfce || '',
+        cnpj: r.cnpj || ''
+      }));
+      setScan({ done: true, notes: r.notes, kind: r.kind, sefaz: r.sefaz, count: r.items.length, total: r.total, itemsSum: r.itemsSum });
+    } catch (e) {
+      setScan({ error: e.message || 'Não deu para ler a foto.' });
+    }
+  };
+  useEffect(() => { if (s.files) read(s.files); }, []);
+
   const save = (e) => {
     e.preventDefault();
     if (!num(f.amount)) return;
-    const v = { ...f, amount: num(f.amount), desc: f.desc.trim(), store: f.store.trim() };
+    const items = f.items.filter((i) => (i.name || '').trim()).map((i) => ({ ...i, name: i.name.trim(), total: num(i.total) }));
+    const v = { ...f, amount: num(f.amount), desc: (f.desc.trim() || (items.length ? items.slice(0, 3).map((i) => i.name).join(', ') : '')), store: f.store.trim(), items };
+    if (!v.nfce) delete v.nfce;
+    if (!v.cnpj) delete v.cnpj;
+    if (!items.length) delete v.items;
     update((n) => {
-      if (g) { const i = n.purchases.findIndex((x) => x.id === g.id); n.purchases[i] = { ...n.purchases[i], ...v }; }
+      if (g) { const i = n.purchases.findIndex((x) => x.id === g.id); n.purchases[i] = { ...n.purchases[i], ...v }; if (!v.items) delete n.purchases[i].items; }
       else n.purchases.push({ ...v, id: uid() });
     });
     toast(g ? 'Gasto atualizado.' : 'Gasto de ' + money(v.amount) + ' lançado.');
     close();
   };
+
+  const scanCard = scan && scan.step ? html`<div class="card tint row gap"><span class="spin" /><span class="small">${scan.step}</span></div>`
+    : scan && scan.error ? html`<div class="card tint"><strong class="small">Não deu para ler</strong><span class="small">${scan.error}</span><${PhotoPick} label="Tentar outra foto" cls="ghost small" onFiles=${read} /></div>`
+    : scan && scan.done ? html`<div class="card tint">
+        <strong class="small">${scan.count ? 'Li ' + scan.count + (scan.count === 1 ? ' item' : ' itens') : 'Li a foto'}${scan.sefaz ? ' e conferi na Sefaz' : ''}. Confira e salve.</strong>
+        ${scan.kind === 'produtos' && !scan.total ? html`<span class="small amber">Não achei preço na foto. Digite quanto pagou.</span>` : null}
+        ${scan.kind === 'outro' ? html`<span class="small amber">Essa foto não parece uma compra.</span>` : null}
+        ${scan.notes ? html`<span class="small amber">${scan.notes}</span>` : null}
+        <${PhotoPick} label="Ler outra foto" cls="ghost small" onFiles=${read} />
+      </div>`
+    : !g ? html`<div class="card tint">
+        <strong>Ler por foto</strong>
+        <span class="small muted">Tire foto da nota fiscal, do cupom ou dos próprios produtos e o app preenche tudo. Nota comprida? Mande até ${MAX_PHOTOS} fotos.</span>
+        <${PhotoPick} label="Tirar foto ou escolher" onFiles=${read} />
+      </div>` : null;
+
   return html`<${Sheet} title=${g ? 'Editar gasto' : 'Lançar gasto'} onClose=${close}>
     <form class="stack" onSubmit=${save}>
+      ${scanCard}
+      ${dup ? html`<p class="card tint small amber">Essa nota já foi lançada em ${ddmm(dup.date)} (${money(num(dup.amount))}). Salvar de novo vai contar duas vezes.</p>` : null}
       <div class="grid2">
         <${Field} label="Valor"><div class="money-in wide"><span>R$</span><input required inputmode="decimal" value=${f.amount} onInput=${(e) => set({ amount: e.target.value })} placeholder="0,00" /></div></${Field}>
         <${Field} label="Data"><input type="date" value=${f.date} onInput=${(e) => set({ date: e.target.value || today() })} /></${Field}>
       </div>
       <${Field} label="O que comprou"><input value=${f.desc} onInput=${(e) => set({ desc: e.target.value })} placeholder="Ex.: esmaltes e lixas" /></${Field}>
+      ${f.items.length ? html`<div class="section">
+        <h3>Itens</h3>
+        <div class="items">${f.items.map((it, k) => html`<div class="item-row" key=${k}>
+          <input class="item-qty" inputmode="decimal" aria-label="Quantidade" value=${String(it.qty).replace('.', ',')} onInput=${(e) => setItem(k, { qty: num(e.target.value) || 1 })} />
+          <input class="item-name" aria-label="Produto" value=${it.name} onInput=${(e) => setItem(k, { name: e.target.value })} />
+          <div class="money-in"><span>R$</span><input inputmode="decimal" aria-label="Valor do item" value=${it.total} onInput=${(e) => setItem(k, { total: e.target.value })} /></div>
+          <button type="button" class="icon-btn" aria-label="Tirar item" onClick=${() => set({ items: f.items.filter((_, j) => j !== k) })}><${Icon} d=${P.close} /></button>
+        </div>`)}</div>
+        ${itemsSum && num(f.amount) && Math.abs(itemsSum - num(f.amount)) > 0.05 ? html`<span class="small muted">Soma dos itens: ${money(itemsSum)} (o valor pago pode ter desconto ou taxa).</span>` : null}
+      </div>` : null}
       <div class="section"><h3>Tipo</h3><div class="pills">${GASTO_CATS.map((c) => html`<${Pill} on=${f.cat === c} onClick=${() => set({ cat: c })}>${c}</${Pill}>`)}</div></div>
       <${Field} label="Loja" hint="Opcional"><input value=${f.store} onInput=${(e) => set({ store: e.target.value })} /></${Field}>
       <div class="section"><h3>Pagou com</h3><div class="pills">${METHODS.map((m) => html`<${Pill} on=${f.method === m} onClick=${() => set({ method: m })}>${m}</${Pill}>`)}</div></div>
-      <button class="btn primary" disabled=${!num(f.amount)}>Salvar</button>
+      <button class="btn primary" disabled=${!num(f.amount) || (scan && scan.step)}>Salvar</button>
       ${g ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir gasto</button>` : html`<div class="card tint"><strong>Excluir este gasto?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.purchases = n.purchases.filter((x) => x.id !== g.id); }); toast('Gasto excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
   </${Sheet}>`;

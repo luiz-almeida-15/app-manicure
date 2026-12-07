@@ -184,3 +184,15 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .stack.tight { gap: 8px; }
 .stack.tight .row { align-items: center; }
 .preview { background: #E7F6EC; border-radius: 14px 14px 14px 4px; padding: 12px 14px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; color: var(--ink); }
+
+/* Gastos: leitura da nota por foto */
+.spin { width: 18px; height: 18px; flex: 0 0 18px; border-radius: 50%; border: 2px solid #EBC9D8; border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.items { display: flex; flex-direction: column; gap: 6px; }
+.item-row { display: flex; align-items: center; gap: 6px; }
+.item-row input { min-height: 44px; border: 1px solid var(--line2); border-radius: 12px; padding: 8px 10px; background: #fff; font-size: 16px; min-width: 0; }
+.item-row .item-qty { width: 44px; flex: 0 0 44px; text-align: center; padding: 8px 4px; }
+.item-row .item-name { flex: 1 1 auto; }
+.item-row .money-in { flex: 0 0 auto; padding: 0 8px; }
+.item-row .money-in input { border: none; width: 64px; padding: 0; font-size: 16px; }
+.item-row .icon-btn { width: 36px; flex-basis: 36px; color: var(--muted); }

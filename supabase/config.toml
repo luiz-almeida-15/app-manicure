@@ -1,0 +1,3 @@
+# Usado só se publicar pela linha de comando (supabase functions deploy ler-nota).
+[functions.ler-nota]
+verify_jwt = false
