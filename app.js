@@ -1,10 +1,11 @@
 import { html, render, useState, useEffect, useMemo, useRef } from './vendor/preact-htm.js';
 import * as S from './store.js';
 import {
-  WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, GROUP_TXT, TXT,
+  WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
   uid, pd, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes,
-  clientProfiles, rhythmLine, lastShort, clientMessage
+  clientProfiles, rhythmLine, lastShort, clientMessage,
+  msgTpl, fillMsg, msgText, apptVals, personVals, confirmText
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 
@@ -184,9 +185,8 @@ function Main({ user, data, setData, onSignOut }) {
   const close = () => setSheet(null);
   const go = (s) => { setScreen(s); setSheet(null); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
-  const depLine = data.settings.deposit.on ? '\n\nPara garantir o horário, peço um sinal de ' + money(num(data.settings.deposit.value)) + ' no Pix. Ele é descontado no dia.' : '';
 
-  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, depLine, user, sync, onSignOut, screen };
+  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, screen };
 
   // Converte lead em cliente (sem duplicar)
   ctx.leadToClient = (n, leadId) => {
@@ -234,7 +234,8 @@ function SheetRouter({ sheet, ctx }) {
   const M = {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
-    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet
+    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet,
+    msgs: MsgsSheet, msgEdit: MsgEditSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -294,15 +295,15 @@ function Inicio(ctx) {
       <h2>Aniversários da semana</h2>
       ${bdays.map((c) => html`<div class="line">
         <div class="grow col"><strong>${c.name}</strong><span class="muted small">${c.bdIn === 0 ? 'hoje' : c.bdIn === 1 ? 'amanhã' : 'dia ' + c.bday}${c.fav ? ' · gosta de ' + c.fav.toLowerCase() : ''}</span></div>
-        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', title: 'Aniversário', to: c.name, phone: c.phone, text: TXT.bday(c.name) })}>Parabéns</button>
+        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'bday', title: 'Aniversário', to: c.name, phone: c.phone, make: (cfg) => msgText(cfg, 'bday', personVals(c.name, c.fav)) })}>Parabéns</button>
       </div>`)}
     </section>` : null}
 
     ${callNow.length ? html`<section class="card">
       <div class="col"><h2>Hora de chamar</h2><span class="muted small">Passaram do tempo que costumam voltar</span></div>
-      ${callNow.map((c) => { const [, text, title] = clientMessage(c); return html`<div class="line">
+      ${callNow.map((c) => { const [, text, title, key] = clientMessage(c, data.settings); return html`<div class="line">
         <div class="grow col"><span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : ''}${lastShort(c)}</span></div>
-        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', title, to: c.name, phone: c.phone, text })}>Chamar</button>
+        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}>Chamar</button>
       </div>`; })}
     </section>` : null}
 
@@ -320,7 +321,7 @@ function Inicio(ctx) {
 function leadMsgSheet(ctx, l) {
   const ig = l.origin === 'Instagram' && l.handle && !l.phone;
   return {
-    type: 'msg', title: 'Retorno do lead', to: l.name, phone: l.phone, handle: ig ? l.handle : '', text: TXT.lead(l.name, l.interest),
+    type: 'msg', key: 'lead', title: 'Retorno do lead', to: l.name, phone: l.phone, handle: ig ? l.handle : '', make: (cfg) => msgText(cfg, 'lead', personVals(l.name, '', l.interest)),
     onSent: () => ctx.update((n) => { const x = n.leads.find((y) => y.id === l.id); if (x && x.stage === 0) { x.ret = addD(today(), 2); x.contacted = today(); } })
   };
 }
@@ -334,14 +335,15 @@ function apptStatus(a) {
 }
 
 function ApptRow({ a, ctx, compact }) {
-  const { data, open, update, depLine } = ctx;
+  const { data, open, update } = ctx;
+  const vals = () => apptVals(name, a.day, a.time, svc, a.price);
   const name = apptName(data, a);
   const phone = apptPhone(data, a);
   const svc = (a.services || []).join(' + ');
   const [st, bg, fg] = apptStatus(a);
   const confirm = () => {
     update((n) => { const x = n.appts.find((y) => y.id === a.id); if (x) x.confirmed = true; });
-    open({ type: 'msg', title: 'Confirmar horário', to: name, phone, text: TXT.confirm(name, a.day, a.time, svc, depLine) });
+    open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, vals()) });
   };
   return html`<article class=${compact ? 'appt compact' : 'card appt'}>
     <div class="row gap12 start">
@@ -354,7 +356,7 @@ function ApptRow({ a, ctx, compact }) {
       <span class="badge" style=${{ background: bg, color: fg }}>${st}</span>
     </div>
     ${!a.paid ? html`<div class="row gap wrap">
-      ${!a.confirmed ? html`<button class="btn small green-solid" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', title: 'Lembrete', to: name, phone, text: TXT.remind(name, a.day, a.time, svc) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
+      ${!a.confirmed ? html`<button class="btn small green-solid" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
       <button class="btn small primary" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'appt', id: a.id })}>Mais</button>
     </div>` : compact ? null : html`<div class="row gap"><button class="link small" onClick=${() => open({ type: 'appt', id: a.id })}>Mais opções</button></div>`}
@@ -441,7 +443,7 @@ function CalSheet({ data, s, open, close, setDay }) {
 
 // ---------- Novo horário ----------
 function NewApptSheet(ctx) {
-  const { data, s, open, close, update, toast, depLine, setDay, go } = ctx;
+  const { data, s, open, close, update, toast, setDay, go } = ctx;
   const [st, setSt] = useState(() => ({
     person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', confirm: true,
     newName: '', newPhone: '', ...(s.keep || {})
@@ -482,7 +484,7 @@ function NewApptSheet(ctx) {
     setDay(st.day);
     if (leadId) toast(first(name) + ' foi para Agendou.');
     else toast('Horário marcado para ' + dayLabel(st.day) + ' às ' + time + '.');
-    if (st.confirm) open({ type: 'msg', title: 'Confirmar horário', to: name, phone, text: TXT.booked(name, st.day, time, svc, depLine) });
+    if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)) });
     else close();
   };
 
@@ -539,7 +541,7 @@ function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
     update((n) => { const x = n.appts.find((y) => y.id === a.id); x.day = st.day; x.time = time; x.confirmed = false; });
     setDay(st.day);
     toast('Horário de ' + first(name) + ' remarcado para ' + dayLabel(st.day) + ' às ' + time + '.');
-    if (st.notify) open({ type: 'msg', title: 'Avisar remarcação', to: name, phone: apptPhone(data, a), text: TXT.resched(name, st.day, time, svc) });
+    if (st.notify) open({ type: 'msg', key: 'resched', title: 'Avisar remarcação', to: name, phone: apptPhone(data, a), make: (cfg) => msgText(cfg, 'resched', apptVals(name, st.day, time, svc, a.price)) });
     else close();
   };
   return html`<${Sheet} title="Remarcar" onClose=${close} footer=${html`<button class="btn primary" disabled=${!time} onClick=${save}>${time ? 'Remarcar para ' + dayLabel(st.day) + ' às ' + time : 'Escolha o novo horário'}</button>`}>
@@ -629,8 +631,8 @@ function PaySheet(ctx) {
 }
 
 // ---------- Mensagem pronta ----------
-function MsgSheet({ s, close }) {
-  const [text, setText] = useState(s.text);
+function MsgSheet({ s, close, data, open }) {
+  const [text, setText] = useState(() => (s.make ? s.make(data.settings) : s.text));
   const [copied, setCopied] = useState(false);
   const ig = !!s.handle;
   const hasPhone = !!waNumber(s.phone);
@@ -645,19 +647,21 @@ function MsgSheet({ s, close }) {
       <button class="btn ghost" onClick=${async () => { try { await navigator.clipboard.writeText(text); setCopied(true); } catch (e) { setCopied(false); } }}>${copied ? 'Copiado!' : 'Só copiar o texto'}</button>`}>
     <span class="muted small">Para: <strong>${s.to}</strong>${s.phone ? ' · ' + s.phone : ''}${ig ? ' · ' + s.handle : ''}</span>
     <textarea class="msg" rows="7" aria-label="Mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
+    ${s.key ? html`<button class="link small self-start" onClick=${() => open({ type: 'msgEdit', key: s.key, back: s })}>Mudar o texto padrão desta mensagem</button>` : null}
     <span class="muted small">${ig ? 'O Instagram não deixa abrir com texto pronto. O app copia a mensagem e abre a conversa: é só colar e enviar.' : hasPhone ? 'A mensagem abre pronta no WhatsApp. Você pode mudar o texto aqui antes.' : 'Sem número salvo: o WhatsApp vai pedir para você escolher o contato.'}</span>
   </${Sheet}>`;
 }
 
-function GroupSheet({ s, close }) {
-  const [text, setText] = useState(s.text);
+function GroupSheet({ s, close, data, open }) {
+  const [text, setText] = useState(() => (s.key ? msgTpl(data.settings, s.key) : s.text));
   const [sent, setSent] = useState([]);
   return html`<${Sheet} title="Mensagem para o grupo" onClose=${close}>
     <textarea class="msg" rows="5" aria-label="Mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
     <span class="muted small">Toque em cada nome para abrir a conversa com a mensagem pronta. O app troca [nome] pelo nome de cada uma.</span>
+    ${s.key ? html`<button class="link small self-start" onClick=${() => open({ type: 'msgEdit', key: s.key, back: s })}>Mudar o texto padrão desta mensagem</button>` : null}
     <div class="stack">${s.people.map((c) => html`<div class="line">
       <div class="grow col"><strong>${c.name}</strong><span class="muted small">${c.phone || 'sem número salvo'}</span></div>
-      <a class=${'btn small ' + (sent.includes(c.id) ? 'ghost' : 'green-solid')} href=${waLink(c.phone, text.replace(/\[nome\]/g, first(c.name)))} target="_blank" rel="noopener" onClick=${() => setSent((x) => x.concat([c.id]))}>${sent.includes(c.id) ? 'Aberta' : 'Abrir'}</a>
+      <a class=${'btn small ' + (sent.includes(c.id) ? 'ghost' : 'green-solid')} href=${waLink(c.phone, fillMsg(text, personVals(c.name, c.fav)))} target="_blank" rel="noopener" onClick=${() => setSent((x) => x.concat([c.id]))}>${sent.includes(c.id) ? 'Aberta' : 'Abrir'}</a>
     </div>`)}</div>
   </${Sheet}>`;
 }
@@ -768,7 +772,8 @@ function Clientes(ctx) {
   const active = [cf.fav, cf.method, cf.origin, cf.bday && BDF[cf.bday]].filter(Boolean);
   const anyFilter = badge !== 'Todas' || active.length > 0 || !!q;
   const FIL = ['Todas', 'Nova', 'Fiel', 'VIP', 'Voltou', 'Sumida'];
-  const groupText = cf.bday ? GROUP_TXT.bday : GROUP_TXT[badge];
+  const groupKey = GROUP_KEY[cf.bday ? 'bday' : badge];
+  const groupText = msgTpl(data.settings, groupKey);
   return html`
     <div class="row gap">
       <div class="search grow"><${Icon} d=${P.search} size=${16} /><input type="search" placeholder="Buscar por nome" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
@@ -778,7 +783,7 @@ function Clientes(ctx) {
     <div class="pills scroll-x">${FIL.map((f) => html`<${Pill} on=${badge === f} onClick=${() => setBadge(f)}>${f}${f === 'Todas' ? '' : ' (' + profiles.filter((x) => x.badge === f).length + ')'}</${Pill}>`)}</div>
     <div class="row gap">
       <button class="btn primary grow" onClick=${() => open({ type: 'clientForm' })}><${Icon} d=${P.plus} /> Nova cliente</button>
-      ${anyFilter && shown.length > 0 ? html`<button class="btn outline-green grow" onClick=${() => open({ type: 'group', text: groupText, people: shown })}><${Icon} d=${P.wa} size=${16} /> Mensagem para ${shown.length === 1 ? first(shown[0].name) : 'as ' + shown.length}</button>` : null}
+      ${anyFilter && shown.length > 0 ? html`<button class="btn outline-green grow" onClick=${() => open({ type: 'group', key: groupKey, text: groupText, people: shown })}><${Icon} d=${P.wa} size=${16} /> Mensagem para ${shown.length === 1 ? first(shown[0].name) : 'as ' + shown.length}</button>` : null}
     </div>
     ${shown.length === 0 ? html`<p class="empty">${data.clients.length === 0 ? 'Nenhuma cliente ainda. Elas entram aqui quando você cadastra, marca um horário para alguém novo ou quando um lead vira cliente.' : 'Nenhuma cliente com esse filtro.'}</p>` : null}
     ${shown.map((c) => html`<button class="card client-row" key=${c.id} onClick=${() => open({ type: 'client', id: c.id })}>
@@ -809,13 +814,13 @@ function FiltersSheet({ s, close, open }) {
 function ClientSheet({ data, profiles, s, open, close }) {
   const c = profiles.find((x) => x.id === s.id);
   if (!c) return null;
-  const [label, text, title] = clientMessage(c);
+  const [label, text, title, key] = clientMessage(c, data.settings);
   const overdue = c.overdue || c.badge === 'Sumida';
   return html`<${Sheet} title=${c.name} onClose=${close}>
     <div class="row gap6 wrap"><${Badge} name=${c.badge} />${c.phone ? html`<span class="muted small">${c.phone}</span>` : null}${c.handle ? html`<span class="muted small">${c.handle}</span>` : null}</div>
     <div class="rhythm" style=${{ background: overdue ? '#FDF0DC' : '#E3F4EA', color: overdue ? '#8A5300' : '#0F6B3A' }}>${rhythmLine(c)}</div>
     <div class="row gap wrap">
-      <button class="btn small green-solid" onClick=${() => open({ type: 'msg', title, to: c.name, phone: c.phone, text })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
+      <button class="btn small green-solid" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
       <button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'c:' + c.id })}>Agendar</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'clientForm', id: c.id })}>Editar</button>
     </div>
@@ -1073,8 +1078,66 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
     </div>
     <div class="stack">
       <button class="btn ghost" onClick=${() => go('servicos')}>Serviços e preços</button>
+      <button class="btn ghost" onClick=${() => open({ type: 'msgs' })}>Minhas mensagens</button>
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
+    </div>
+  </${Sheet}>`;
+}
+
+// ---------- Minhas mensagens ----------
+const custom = (data, k) => !!(data.settings.msgs && data.settings.msgs[k] && data.settings.msgs[k].trim() && data.settings.msgs[k] !== MSGS[k].text);
+
+function MsgsSheet({ data, open, close }) {
+  const groups = [...new Set(Object.values(MSGS).map((m) => m.group))];
+  return html`<${Sheet} title="Minhas mensagens" onClose=${() => open({ type: 'conta' })}>
+    <p class="muted small">Estes são os textos que abrem prontos no WhatsApp. Mude uma vez e o app usa o seu jeito de falar sempre. Antes de enviar, você ainda pode mexer em cada mensagem.</p>
+    ${groups.map((g) => html`<div class="section"><h3>${g}</h3>
+      ${Object.keys(MSGS).filter((k) => MSGS[k].group === g).map((k) => html`<button class="card msg-row" key=${k} onClick=${() => open({ type: 'msgEdit', key: k, back: { type: 'msgs' } })}>
+        <span class="row between gap6"><strong>${MSGS[k].title}</strong>${custom(data, k) ? html`<span class="badge" style=${{ background: '#F6E3EC', color: '#A3285F' }}>Do seu jeito</span>` : null}</span>
+        <span class="muted small left clamp2">${fillMsg(msgTpl(data.settings, k), SAMPLE)}</span>
+      </button>`)}
+    </div>`)}
+  </${Sheet}>`;
+}
+
+function MsgEditSheet({ data, s, update, open, close, toast }) {
+  const m = MSGS[s.key];
+  const [text, setText] = useState(() => msgTpl(data.settings, s.key));
+  const ref = useRef(null);
+  const back = () => (s.back ? open(s.back) : close());
+  const put = (f) => {
+    const el = ref.current; const tag = '[' + f + ']';
+    const a = el ? el.selectionStart : text.length; const b = el ? el.selectionEnd : text.length;
+    const sp = a > 0 && !/\s/.test(text[a - 1]) ? ' ' : '';
+    const next = text.slice(0, a) + sp + tag + text.slice(b);
+    setText(next);
+    requestAnimationFrame(() => { if (el) { el.focus(); const pos = a + sp.length + tag.length; el.setSelectionRange(pos, pos); } });
+  };
+  const unknown = [...new Set((text.match(/\[[^\[\]]{1,20}\]/g) || []).filter((t) => fillMsg(t, SAMPLE) === t))];
+  const isDefault = text.trim() === m.text;
+  const save = () => {
+    update((n) => {
+      n.settings.msgs = n.settings.msgs || {};
+      if (!text.trim() || text.trim() === m.text) delete n.settings.msgs[s.key]; else n.settings.msgs[s.key] = text.trim();
+    });
+    toast(!text.trim() ? 'Mensagem vazia: voltei para o texto padrão.' : 'Mensagem salva. O app vai usar esse texto daqui pra frente.');
+    back();
+  };
+  const dep = data.settings.deposit;
+  return html`<${Sheet} title=${m.title} onClose=${back} footer=${html`
+      <button class="btn primary" onClick=${save}>Salvar</button>
+      ${!isDefault ? html`<button class="btn ghost" onClick=${() => setText(m.text)}>Voltar ao texto padrão</button>` : null}`}>
+    ${m.note ? html`<p class="muted small">${m.note}${s.key === 'deposit' && !dep.on ? ' Hoje está desligado (Minha conta > Pedir sinal).' : ''}</p>` : null}
+    <textarea ref=${ref} class="msg" rows="6" aria-label="Texto da mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
+    <div class="section"><h3>Toque para colocar no texto</h3>
+      <div class="stack tight">${m.fields.map((f) => html`<div class="row gap start">
+        <button type="button" class="pill small" onClick=${() => put(f)}>[${f}]</button><span class="muted small grow">${FIELDS[f]}</span>
+      </div>`)}</div>
+      ${unknown.length ? html`<p class="error small">${unknown.join(', ')} não ${unknown.length > 1 ? 'são campos' : 'é um campo'} do app e vai sair escrito assim. Use um dos campos acima.</p>` : null}
+    </div>
+    <div class="section"><h3>Exemplo de como fica</h3>
+      <div class="preview">${fillMsg(text, SAMPLE)}${s.key === 'confirm' && dep.on ? '\n\n' + msgText(data.settings, 'deposit', { ...SAMPLE, sinal: money(num(dep.value)) }) : ''}</div>
     </div>
   </${Sheet}>`;
 }

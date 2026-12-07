@@ -164,34 +164,67 @@ export function lastShort(c) {
   return c.days === 0 ? 'veio hoje' : c.days === 1 ? 'veio ontem' : 'há ' + c.days + ' dias';
 }
 
-// Mensagens prontas
-export const TXT = {
-  confirm: (n, day, time, svc, dep) => 'Oi, ' + first(n) + '! Tudo bem? Passando para confirmar seu horário de ' + dayLabel(day) + ' às ' + time + ' (' + svc + '). Posso confirmar?' + dep,
-  booked: (n, day, time, svc, dep) => 'Oi, ' + first(n) + '! Tudo bem? Seu horário ficou marcado para ' + dayLabel(day) + ' às ' + time + ' (' + svc + '). Posso confirmar?' + dep,
-  remind: (n, day, time, svc) => 'Oi, ' + first(n) + '! Lembrete: ' + (day === addD(today(), 1) ? 'amanhã' : dayLabel(day)) + ' às ' + time + ' tem seu horário de ' + svc + '. Qualquer imprevisto me avisa, tá? Até lá!',
-  resched: (n, day, time, svc) => 'Oi, ' + first(n) + '! Seu horário de ' + svc + ' foi remarcado para ' + dayLabel(day) + ' às ' + time + '. Combinado?',
-  bday: (n) => 'Oi, ' + first(n) + '! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?',
-  missing: (n) => 'Oi, ' + first(n) + '! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?',
-  back: (n) => 'Oi, ' + first(n) + '! Que bom que você voltou! Já quer deixar seu próximo horário marcado? Assim não fica muito tempo sem cuidar das unhas.',
-  due: (n, fav) => 'Oi, ' + first(n) + '! Já está na hora de fazer ' + (fav || 'as unhas').toLowerCase() + ' de novo. Tenho horários esta semana, quer que eu reserve um para você?',
-  generic: (n, fav) => 'Oi, ' + first(n) + '! Tudo bem? Quer que eu já reserve seu próximo horário' + (fav ? ' de ' + fav.toLowerCase() : '') + '?',
-  lead: (n, interest) => 'Oi, ' + first(n) + '! Obrigada pelo contato. Sobre ' + (interest || 'o atendimento').toLowerCase() + ', tenho horários livres esta semana. Qual dia fica melhor para você?'
+// Mensagens prontas: cada uma é um modelo que a manicure pode mudar em Minha conta > Minhas mensagens.
+// Os campos entre colchetes ([nome], [dia]...) são trocados na hora de abrir o WhatsApp.
+export const FIELDS = {
+  nome: 'primeiro nome da cliente',
+  dia: 'dia do horário (hoje, amanhã ou sexta, 12/12)',
+  'horário': 'hora marcada, ex.: 14:00',
+  'serviço': 'serviço do horário ou o favorito dela',
+  valor: 'preço do horário',
+  sinal: 'valor do sinal',
+  interesse: 'o que a lead quer fazer'
 };
-
-export const GROUP_TXT = {
-  Sumida: 'Oi, [nome]! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?',
-  VIP: 'Oi, [nome]! Você é uma das minhas clientes mais especiais. Abri alguns horários esta semana e quis te avisar primeiro. Quer um?',
-  Fiel: 'Oi, [nome]! Obrigada por estar sempre comigo. Já quer garantir seu próximo horário?',
-  Voltou: 'Oi, [nome]! Que bom que você voltou! Já quer deixar seu próximo horário marcado?',
-  Nova: 'Oi, [nome]! Obrigada por ter vindo! O que achou do resultado? Quando quiser repetir, é só me chamar.',
-  Todas: 'Oi, [nome]! Tudo bem? Tenho horários livres esta semana. Quer que eu reserve um para você?',
-  bday: 'Oi, [nome]! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?'
+const AG = ['nome', 'dia', 'horário', 'serviço', 'valor'];
+export const MSGS = {
+  confirm: { group: 'Agenda', title: 'Confirmação de horário', fields: AG, text: 'Oi, [nome]! Tudo bem? Seu horário ficou marcado para [dia] às [horário] ([serviço]). Posso confirmar?' },
+  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da confirmação quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
+  remind: { group: 'Agenda', title: 'Lembrete da véspera', fields: AG, text: 'Oi, [nome]! Lembrete: [dia] às [horário] tem seu horário de [serviço]. Qualquer imprevisto me avisa, tá? Até lá!' },
+  resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
+  lead: { group: 'Leads', title: 'Retorno de lead', fields: ['nome', 'interesse'], text: 'Oi, [nome]! Obrigada pelo contato. Sobre [interesse], tenho horários livres esta semana. Qual dia fica melhor para você?' },
+  bday: { group: 'Clientes', title: 'Aniversário', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?' },
+  due: { group: 'Clientes', title: 'Hora de voltar', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Já está na hora de fazer [serviço] de novo. Tenho horários esta semana, quer que eu reserve um para você?' },
+  missing: { group: 'Clientes', title: 'Cliente sumida', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?' },
+  back: { group: 'Clientes', title: 'Cliente que voltou', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Que bom que você voltou! Já quer deixar seu próximo horário marcado? Assim não fica muito tempo sem cuidar das unhas.' },
+  generic: { group: 'Clientes', title: 'Chamar cliente (outras)', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Tudo bem? Quer que eu já reserve seu próximo horário?' },
+  gAll: { group: 'Mensagem para o grupo', title: 'Todas as clientes', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Tudo bem? Tenho horários livres esta semana. Quer que eu reserve um para você?' },
+  gVIP: { group: 'Mensagem para o grupo', title: 'Grupo VIP', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Você é uma das minhas clientes mais especiais. Abri alguns horários esta semana e quis te avisar primeiro. Quer um?' },
+  gFiel: { group: 'Mensagem para o grupo', title: 'Grupo Fiel', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Obrigada por estar sempre comigo. Já quer garantir seu próximo horário?' },
+  gNova: { group: 'Mensagem para o grupo', title: 'Grupo Nova', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Obrigada por ter vindo! O que achou do resultado? Quando quiser repetir, é só me chamar.' }
 };
+// Grupo de clientes → modelo usado na mensagem em grupo (Sumida, Voltou e aniversário usam os mesmos das mensagens individuais)
+export const GROUP_KEY = { Todas: 'gAll', VIP: 'gVIP', Fiel: 'gFiel', Nova: 'gNova', Sumida: 'missing', Voltou: 'back', bday: 'bday' };
 
-export function clientMessage(c) {
-  if (c.bdIn <= 6) return ['Mandar parabéns', TXT.bday(c.name), 'Aniversário'];
-  if (c.badge === 'Sumida') return ['Mensagem "faz tempo que não vem"', TXT.missing(c.name), 'Cliente sumida'];
-  if (c.badge === 'Voltou') return ['Garantir o próximo horário', TXT.back(c.name), 'Cliente que voltou'];
-  if (c.overdue) return ['Chamar para voltar', TXT.due(c.name, c.fav), 'Hora de voltar'];
-  return ['Chamar no WhatsApp', TXT.generic(c.name, c.fav), 'Mensagem'];
+export const SAMPLE = { nome: 'Ana', dia: 'amanhã', 'horário': '14:00', 'serviço': 'Pé e mão', valor: 'R$ 60,00', sinal: 'R$ 20,00', interesse: 'alongamento em gel' };
+
+export const msgTpl = (settings, key) => {
+  const t = settings && settings.msgs && settings.msgs[key];
+  return t && t.trim() ? t : MSGS[key].text;
+};
+// Troca [campo] pelo valor. Aceita com ou sem acento e maiúsculas ([horario], [Nome]).
+export function fillMsg(tpl, vals) {
+  const by = {};
+  Object.keys(vals).forEach((k) => { by[norm(k)] = vals[k]; });
+  return tpl.replace(/\[([^\[\]]{1,20})\]/g, (m, k) => { const v = by[norm(k).trim()]; return v == null ? m : v; });
+}
+export const msgText = (settings, key, vals) => fillMsg(msgTpl(settings, key), vals);
+
+export const dayWord = (x) => (x === today() ? 'hoje' : x === addD(today(), 1) ? 'amanhã' : dayLabel(x));
+export const apptVals = (name, day, time, svc, price) => ({ nome: first(name), dia: dayWord(day), 'horário': time, 'serviço': svc, valor: money(price) });
+export const personVals = (name, fav, interest) => ({ nome: first(name), 'serviço': (fav || 'as unhas').toLowerCase(), interesse: (interest || 'o atendimento').toLowerCase() });
+
+// Confirmação + pedido de sinal (quando ligado)
+export function confirmText(settings, vals) {
+  const dep = settings.deposit || {};
+  const base = msgText(settings, 'confirm', vals);
+  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', { ...vals, sinal: money(num(dep.value)) }) : base;
+}
+
+export function clientMessage(c, settings) {
+  const pick = c.bdIn <= 6 ? ['Mandar parabéns', 'bday', 'Aniversário']
+    : c.badge === 'Sumida' ? ['Mensagem "faz tempo que não vem"', 'missing', 'Cliente sumida']
+    : c.badge === 'Voltou' ? ['Garantir o próximo horário', 'back', 'Cliente que voltou']
+    : c.overdue ? ['Chamar para voltar', 'due', 'Hora de voltar']
+    : ['Chamar no WhatsApp', 'generic', 'Mensagem'];
+  return [pick[0], msgText(settings, pick[1], personVals(c.name, c.fav)), pick[2], pick[1]];
 }

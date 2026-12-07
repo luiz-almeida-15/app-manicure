@@ -176,3 +176,10 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .check.on { background: var(--accent); border-color: var(--accent); }
 .imp-snip { color: #4A4247; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .imp-sel { margin-top: 6px; width: 100%; min-height: 40px; border: 1px solid var(--line2); border-radius: 10px; background: #fff; padding: 0 10px; font-size: 16px; }
+
+/* Minhas mensagens */
+.msg-row { width: 100%; text-align: left; gap: 4px; padding: 12px 14px; margin-top: 8px; font: inherit; color: inherit; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stack.tight { gap: 8px; }
+.stack.tight .row { align-items: center; }
+.preview { background: #E7F6EC; border-radius: 14px 14px 14px 4px; padding: 12px 14px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; color: var(--ink); }
