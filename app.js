@@ -1049,7 +1049,9 @@ function ServiceForm({ data, s, close, update, toast }) {
   const set = (p) => setF((v) => ({ ...v, ...p }));
   const save = (e) => {
     e.preventDefault();
-    const v = { name: f.name.trim() || 'Serviço sem nome', price: num(f.price), dur: Math.max(15, parseInt(f.dur, 10) || 60) };
+    const dur = parseInt(f.dur, 10);
+    if (!(dur > 0)) { toast('Coloque quantos minutos o serviço leva.'); return; }
+    const v = { name: f.name.trim() || 'Serviço sem nome', price: num(f.price), dur };
     update((n) => {
       if (x) {
         const i = n.services.findIndex((y) => y.id === x.id);
@@ -1065,8 +1067,9 @@ function ServiceForm({ data, s, close, update, toast }) {
       <${Field} label="Nome"><input value=${f.name} onInput=${(e) => set({ name: e.target.value })} /></${Field}>
       <div class="grid2">
         <${Field} label="Preço"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${f.price} onInput=${(e) => set({ price: e.target.value })} placeholder="0,00" /></div></${Field}>
-        <${Field} label="Duração (min)"><input type="number" inputmode="numeric" min="15" step="15" value=${f.dur} onInput=${(e) => set({ dur: e.target.value })} /></${Field}>
+        <${Field} label="Duração (min)"><input inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="60" value=${f.dur} onInput=${(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 3); e.target.value = d; set({ dur: d }); }} /></${Field}>
       </div>
+      <div class="pills">${[30, 45, 60, 90, 120].map((m) => html`<button type="button" key=${m} class=${'pill small' + (f.dur === String(m) ? ' on' : '')} onClick=${() => set({ dur: String(m) })}>${m < 60 ? m + ' min' : (m / 60 | 0) + 'h' + (m % 60 ? m % 60 : '')}</button>`)}</div>
       <button class="btn primary">Salvar</button>
       ${x ? html`<button type="button" class="btn danger-ghost" onClick=${() => { update((n) => { n.services = n.services.filter((y) => y.id !== x.id); }); toast('Serviço excluído.'); close(); }}>Excluir serviço</button>` : null}
     </form>
