@@ -1304,5 +1304,10 @@ function InstallSheet({ close }) {
 render(html`<${Root} />`, document.getElementById('app'));
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Versão nova publicada: recarrega sozinho quando ela assume, e procura atualização ao voltar para o app
+  let hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) location.reload(); hadSW = true; });
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
 }

@@ -1,6 +1,6 @@
 // Guarda o app no aparelho para abrir rápido e funcionar sem internet.
 // Rede primeiro (para receber atualizações), cópia guardada se estiver sem internet.
-const CACHE = 'manicure-v5';
+const CACHE = 'manicure-v6';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'lib.js', 'store.js', 'importer.js', 'config.js', 'vendor/preact-htm.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
@@ -17,7 +17,8 @@ self.addEventListener('fetch', (e) => {
   const fonts = url.hostname.endsWith('fonts.googleapis.com') || url.hostname.endsWith('fonts.gstatic.com');
   if (!same && !fonts) return; // banco de dados e login sempre direto na rede
   e.respondWith(
-    fetch(req).then((res) => {
+    // no-cache: confere com o servidor sempre (o GitHub Pages deixaria o navegador usar cópia velha por 10 min)
+    fetch(same ? new Request(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : req).then((res) => {
       if (res && (res.ok || res.type === 'opaque')) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || (req.mode === 'navigate' ? caches.match('index.html') : undefined)))
