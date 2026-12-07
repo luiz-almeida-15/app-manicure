@@ -183,3 +183,11 @@ export function retryDirty(uid) {
 
 window.addEventListener('online', () => flush());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+
+// ---------- funções no servidor (Supabase Edge Functions) ----------
+// Ex.: ler a nota fiscal por foto. A chave da IA fica no servidor, nunca aqui.
+export async function callFunction(name, body) {
+  if (!CLOUD) throw new Error('Disponível só com a conta conectada (fora do modo teste).');
+  const t = await token();
+  return call('/functions/v1/' + name, { method: 'POST', headers: hdr(t), body: JSON.stringify(body) });
+}
