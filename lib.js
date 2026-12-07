@@ -1,0 +1,197 @@
+// Datas, dinheiro, WhatsApp e as regras que o app calcula sozinho.
+
+export const WDS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+export const WDL = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+export const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+export const METHODS = ['Pix', 'Dinheiro', 'Débito', 'Crédito'];
+export const ORIGINS = ['WhatsApp', 'Instagram', 'Indicação', 'Google', 'Outro'];
+export const STAGES = [
+  { label: 'Interessada', bg: '#F1E8FA', fg: '#6B2FA3' },
+  { label: 'Agendou', bg: '#FDF0DC', fg: '#8A5300' },
+  { label: 'Virou cliente', bg: '#E3F4EA', fg: '#0F6B3A' }
+];
+export const BADGES = { Sumida: ['#FDF0DC', '#8A5300'], VIP: ['#F6E3EC', '#A3285F'], Fiel: ['#E3F4EA', '#0F6B3A'], Nova: ['#E6F0FA', '#1D4F91'], Voltou: ['#DDF1EF', '#0B6159'] };
+export const GASTO_CATS = ['Material', 'Esmaltes', 'Descartáveis', 'Equipamento', 'Curso', 'Outros'];
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+export const pd = (x) => { const [y, m, d] = x.split('-').map(Number); return new Date(y, m - 1, d); };
+export const iso = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+export const today = () => iso(new Date());
+export const addD = (x, n) => { const dt = pd(x); dt.setDate(dt.getDate() + n); return iso(dt); };
+export const diffD = (a, b) => Math.round((pd(a) - pd(b)) / 86400000);
+export const dm = (x) => { const dt = pd(x); return dt.getDate() + '/' + (dt.getMonth() + 1); };
+export const ddmm = (x) => { const dt = pd(x); return String(dt.getDate()).padStart(2, '0') + '/' + String(dt.getMonth() + 1).padStart(2, '0'); };
+export const dayLabel = (x) => WDL[pd(x).getDay()] + ', ' + dm(x);
+export const longToday = () => { const d = new Date(); const w = WDL[d.getDay()]; return w[0].toUpperCase() + w.slice(1) + ', ' + d.getDate() + ' de ' + MONTHS[d.getMonth()]; };
+export const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+export const toT = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+export const first = (n) => (n || '').trim().split(' ')[0];
+export const initials = (n) => (n || '?').trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+export const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+export function money(n) {
+  const [i, d] = Math.abs(n || 0).toFixed(2).split('.');
+  return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d;
+}
+export function num(v) {
+  const t = String(v ?? '').replace(/[^\d.,-]/g, '').trim();
+  return parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0;
+}
+export const fmt2 = (n) => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
+
+// Telefone brasileiro → link do WhatsApp
+export function waNumber(phone) {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return d;
+}
+export function waLink(phone, text) {
+  const n = waNumber(phone);
+  return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
+}
+export function maskPhone(v) {
+  const d = String(v || '').replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 2) return d;
+  if (d.length <= 6) return '(' + d.slice(0, 2) + ') ' + d.slice(2);
+  if (d.length <= 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+  return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+}
+export function maskBday(v) {
+  const d = String(v || '').replace(/\D/g, '').slice(0, 4);
+  return d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
+}
+
+export const DEFAULT_SERVICES = [
+  ['Mão', 35, 45], ['Pé', 35, 45], ['Pé e mão', 60, 60], ['Esmaltação em gel', 80, 60],
+  ['Alongamento em gel', 120, 90], ['Manutenção do gel', 100, 90], ['Spa dos pés', 90, 90]
+].map(([name, price, dur]) => ({ id: uid(), name, price, dur }));
+
+export function emptyData(name) {
+  return {
+    v: 1,
+    profile: { name: name || '' },
+    settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false },
+    services: DEFAULT_SERVICES.map((s) => ({ ...s, id: uid() })),
+    clients: [], leads: [], appts: [], purchases: []
+  };
+}
+
+export function apptName(data, a) {
+  if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.name; }
+  if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.name; }
+  return a.name || 'Sem nome';
+}
+export function apptPhone(data, a) {
+  if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.phone || ''; }
+  if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.phone || ''; }
+  return '';
+}
+
+// Horários livres num dia, considerando a duração e o expediente
+export function freeTimes(data, day, len, ignoreId) {
+  const busy = data.appts.filter((a) => a.day === day && a.id !== ignoreId).map((a) => [toMin(a.time), toMin(a.time) + (a.dur || 30)]);
+  const start = toMin(data.settings.start || '08:00');
+  const end = toMin(data.settings.end || '19:00');
+  const out = [];
+  let from = start;
+  if (day === today()) { const n = new Date(); from = Math.max(start, Math.ceil((n.getHours() * 60 + n.getMinutes()) / 30) * 30); }
+  for (let m = from; m + len <= end; m += 30) {
+    if (!busy.some(([b, e]) => m < e && m + len > b)) out.push(toT(m));
+  }
+  return out;
+}
+
+// Perfil automático de cada cliente: visitas, gasto, ritmo, selo
+export function clientProfiles(data) {
+  const T = today();
+  const paid = data.appts.filter((a) => a.paid && a.clientId);
+  const list = data.clients.map((c) => {
+    const mine = paid.filter((a) => a.clientId === c.id).sort((a, b) => (a.day < b.day ? 1 : -1));
+    const history = mine.map((a) => ({ date: a.day, service: (a.services || []).join(' + '), price: a.price || 0 }));
+    if (c.lastVisit && !history.some((h) => h.date === c.lastVisit)) {
+      history.push({ date: c.lastVisit, service: 'Visita antes do app', price: 0, before: true });
+      history.sort((a, b) => (a.date < b.date ? 1 : -1));
+    }
+    const dates = history.map((h) => h.date);
+    const none = dates.length === 0;
+    const days = none ? null : diffD(T, dates[0]);
+    const gaps = dates.slice(1).map((dt, i) => diffD(dates[i], dt));
+    const short = gaps.filter((g) => g <= 45);
+    const normal = short.length ? short : gaps;
+    const every = normal.length ? Math.round(normal.reduce((t, g) => t + g, 0) / normal.length) : (c.every ? Number(c.every) : null);
+    const recent = dates.filter((dt) => diffD(T, dt) <= 90).length;
+    const backIdx = gaps.findIndex((g) => g > 30);
+    const returned = backIdx >= 0 && diffD(T, dates[backIdx]) <= 60;
+    const count = {};
+    history.forEach((h) => { if (!h.before) (h.service || '').split(' + ').forEach((s) => { if (s) count[s] = (count[s] || 0) + 1; }); });
+    const fav = Object.keys(count).sort((a, b) => count[b] - count[a])[0] || c.interest || '';
+    const spent = mine.reduce((t, a) => t + (a.price || 0), 0);
+    const visits = mine.length + (c.visitsBefore ? Number(c.visitsBefore) : 0);
+    const lastPay = mine.find((a) => a.pays && a.pays[0]);
+    const method = lastPay ? lastPay.pays[0].method : '';
+    let bdIn = 999;
+    if (/^\d{2}\/\d{2}$/.test(c.bday || '')) {
+      const [d, m] = c.bday.split('/').map(Number);
+      const now = pd(T);
+      let bd = new Date(now.getFullYear(), m - 1, d);
+      if (bd < now) bd = new Date(now.getFullYear() + 1, m - 1, d);
+      bdIn = Math.round((bd - now) / 86400000);
+    }
+    const due = every !== null && !none ? addD(dates[0], every) : null;
+    const overdue = every !== null && !none && days > every + 3 && days <= 30;
+    return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none };
+  });
+  const top = list.filter((x) => x.spent > 0).sort((a, b) => b.spent - a.spent).slice(0, 2).map((x) => x.id);
+  list.forEach((c) => {
+    c.badge = c.none ? 'Nova' : c.days > 30 ? 'Sumida' : (top.includes(c.id) && list.length >= 5) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
+  });
+  return list;
+}
+
+export function rhythmLine(c) {
+  if (c.none) return 'Ainda sem atendimento registrado. O ritmo aparece depois das primeiras visitas.';
+  if (c.badge === 'Sumida') return 'Faz ' + c.days + ' dias que não vem. Vale mandar uma mensagem.';
+  if (c.badge === 'Voltou' && c.due) return 'Voltou depois de ' + c.gaps[c.backIdx] + ' dias sem vir. Vale chamar de novo por volta de ' + ddmm(c.due) + '.';
+  if (c.every === null) return (c.days === 0 ? 'Primeira visita hoje.' : 'Última visita há ' + c.days + ' dias.') + ' O ritmo aparece depois da 2ª visita.';
+  if (c.overdue) return 'Passou ' + (c.days - c.every) + ' dias do tempo que ela costuma voltar.';
+  return 'Dentro do ritmo: deve voltar por volta de ' + ddmm(c.due) + '.';
+}
+
+export function lastShort(c) {
+  if (c.none) return 'ainda sem visita';
+  return c.days === 0 ? 'veio hoje' : c.days === 1 ? 'veio ontem' : 'há ' + c.days + ' dias';
+}
+
+// Mensagens prontas
+export const TXT = {
+  confirm: (n, day, time, svc, dep) => 'Oi, ' + first(n) + '! Tudo bem? Passando para confirmar seu horário de ' + dayLabel(day) + ' às ' + time + ' (' + svc + '). Posso confirmar?' + dep,
+  booked: (n, day, time, svc, dep) => 'Oi, ' + first(n) + '! Tudo bem? Seu horário ficou marcado para ' + dayLabel(day) + ' às ' + time + ' (' + svc + '). Posso confirmar?' + dep,
+  remind: (n, day, time, svc) => 'Oi, ' + first(n) + '! Lembrete: ' + (day === addD(today(), 1) ? 'amanhã' : dayLabel(day)) + ' às ' + time + ' tem seu horário de ' + svc + '. Qualquer imprevisto me avisa, tá? Até lá!',
+  resched: (n, day, time, svc) => 'Oi, ' + first(n) + '! Seu horário de ' + svc + ' foi remarcado para ' + dayLabel(day) + ' às ' + time + '. Combinado?',
+  bday: (n) => 'Oi, ' + first(n) + '! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?',
+  missing: (n) => 'Oi, ' + first(n) + '! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?',
+  back: (n) => 'Oi, ' + first(n) + '! Que bom que você voltou! Já quer deixar seu próximo horário marcado? Assim não fica muito tempo sem cuidar das unhas.',
+  due: (n, fav) => 'Oi, ' + first(n) + '! Já está na hora de fazer ' + (fav || 'as unhas').toLowerCase() + ' de novo. Tenho horários esta semana, quer que eu reserve um para você?',
+  generic: (n, fav) => 'Oi, ' + first(n) + '! Tudo bem? Quer que eu já reserve seu próximo horário' + (fav ? ' de ' + fav.toLowerCase() : '') + '?',
+  lead: (n, interest) => 'Oi, ' + first(n) + '! Obrigada pelo contato. Sobre ' + (interest || 'o atendimento').toLowerCase() + ', tenho horários livres esta semana. Qual dia fica melhor para você?'
+};
+
+export const GROUP_TXT = {
+  Sumida: 'Oi, [nome]! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?',
+  VIP: 'Oi, [nome]! Você é uma das minhas clientes mais especiais. Abri alguns horários esta semana e quis te avisar primeiro. Quer um?',
+  Fiel: 'Oi, [nome]! Obrigada por estar sempre comigo. Já quer garantir seu próximo horário?',
+  Voltou: 'Oi, [nome]! Que bom que você voltou! Já quer deixar seu próximo horário marcado?',
+  Nova: 'Oi, [nome]! Obrigada por ter vindo! O que achou do resultado? Quando quiser repetir, é só me chamar.',
+  Todas: 'Oi, [nome]! Tudo bem? Tenho horários livres esta semana. Quer que eu reserve um para você?',
+  bday: 'Oi, [nome]! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?'
+};
+
+export function clientMessage(c) {
+  if (c.bdIn <= 6) return ['Mandar parabéns', TXT.bday(c.name), 'Aniversário'];
+  if (c.badge === 'Sumida') return ['Mensagem "faz tempo que não vem"', TXT.missing(c.name), 'Cliente sumida'];
+  if (c.badge === 'Voltou') return ['Garantir o próximo horário', TXT.back(c.name), 'Cliente que voltou'];
+  if (c.overdue) return ['Chamar para voltar', TXT.due(c.name, c.fav), 'Hora de voltar'];
+  return ['Chamar no WhatsApp', TXT.generic(c.name, c.fav), 'Mensagem'];
+}

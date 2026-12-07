@@ -1,0 +1,1095 @@
+import { html, render, useState, useEffect, useMemo, useRef } from './vendor/preact-htm.js';
+import * as S from './store.js';
+import {
+  WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, GROUP_TXT, TXT,
+  uid, pd, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
+  money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes,
+  clientProfiles, rhythmLine, lastShort, clientMessage
+} from './lib.js';
+
+const ACCENT = '#A3285F';
+const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// ---------- ícones ----------
+const P = {
+  inicio: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  agenda: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4',
+  leads: 'M3 5h18l-7 8v6l-4 2v-8z',
+  clientes: 'M9 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 0 1 0 8M22 21c0-3-2-5-4-5.5',
+  fin: 'M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM3 10h18M16 15h2',
+  wa: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-5A8 8 0 1 1 21 12z',
+  plus: 'M12 5v14M5 12h14',
+  close: 'M6 6l12 12M18 6L6 18',
+  search: 'M11 4a7 7 0 1 1 0 14a7 7 0 1 1 0-14zM20 20l-4-4',
+  left: 'M15 6l-6 6 6 6', right: 'M9 6l6 6-6 6',
+  cal: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4',
+  share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
+  ig: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM17.5 6.5h.01',
+  filter: 'M4 6h16M7 12h10M10 18h4'
+};
+const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
+
+const Pill = ({ on, onClick, children, small }) => html`<button type="button" class=${'pill' + (on ? ' on' : '') + (small ? ' small' : '')} aria-pressed=${on ? 'true' : 'false'} onClick=${onClick}>${children}</button>`;
+const Toggle = ({ on, onClick, label }) => html`<button type="button" class=${'toggle' + (on ? ' on' : '')} role="switch" aria-checked=${on ? 'true' : 'false'} aria-label=${label} onClick=${onClick}><span /></button>`;
+const Badge = ({ name }) => html`<span class="badge" style=${{ background: BADGES[name][0], color: BADGES[name][1] }}>${name}</span>`;
+
+function Sheet({ title, onClose, children, footer }) {
+  useEffect(() => {
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, []);
+  return html`<div class="overlay" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label=${title}>
+      <div class="sheet-head"><h2>${title}</h2><button class="icon-btn" aria-label="Fechar" onClick=${onClose}><${Icon} d=${P.close} /></button></div>
+      <div class="sheet-body">${children}</div>
+      ${footer ? html`<div class="sheet-foot">${footer}</div>` : null}
+    </div>
+  </div>`;
+}
+
+const Field = ({ label, children, hint }) => html`<label class="field"><span class="field-label">${label}</span>${children}${hint ? html`<span class="field-hint">${hint}</span>` : null}</label>`;
+
+// =====================================================================
+// LOGIN
+// =====================================================================
+function Login({ onIn, notice }) {
+  const [mode, setMode] = useState('entrar');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [pw, setPw] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState(notice || '');
+
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setMsg('');
+    if (!email.trim()) return setErr('Digite seu e-mail.');
+    setBusy(true);
+    try {
+      if (mode === 'esqueci') { await S.sendReset(email); setMsg('Enviamos um link para ' + email.trim() + '. Abra o e-mail e toque no link para criar uma senha nova.'); setMode('entrar'); }
+      else if (mode === 'criar') {
+        if (!name.trim()) throw new Error('Digite seu nome.');
+        if (pw.length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+        const r = await S.signUp(email, pw, name);
+        if (r.session) onIn(r.session.user, name.trim());
+        else { setMsg('Conta criada! Enviamos um e-mail de confirmação para ' + email.trim() + '. Toque no link do e-mail e depois entre aqui com sua senha.'); setMode('entrar'); }
+      } else { const s = await S.signIn(email, pw); onIn(s.user); }
+    } catch (x) { setErr(x.message); }
+    setBusy(false);
+  };
+
+  return html`<div class="login">
+    <div class="login-card">
+      <img src="icons/icon-192.png" alt="" width="72" height="72" class="login-logo" />
+      <h1>App da Manicure</h1>
+      <p class="muted">${mode === 'criar' ? 'Crie sua conta. Seus dados ficam guardados com segurança e só você vê.' : mode === 'esqueci' ? 'Digite seu e-mail e enviamos um link para criar uma senha nova.' : 'Agenda, clientes, leads e caixa num lugar só.'}</p>
+      ${msg ? html`<p class="notice">${msg}</p>` : null}
+      <form onSubmit=${submit} class="stack">
+        ${mode === 'criar' ? html`<${Field} label="Seu nome"><input value=${name} onInput=${(e) => setName(e.target.value)} autocomplete="name" /></${Field}>` : null}
+        <${Field} label="E-mail"><input type="email" inputmode="email" autocomplete="email" autocapitalize="none" value=${email} onInput=${(e) => setEmail(e.target.value)} /></${Field}>
+        ${mode !== 'esqueci' ? html`<${Field} label="Senha" hint=${mode === 'criar' ? 'Pelo menos 6 caracteres.' : ''}><input type="password" autocomplete=${mode === 'criar' ? 'new-password' : 'current-password'} value=${pw} onInput=${(e) => setPw(e.target.value)} /></${Field}>` : null}
+        ${err ? html`<p class="error" role="alert">${err}</p>` : null}
+        <button class="btn primary" disabled=${busy}>${busy ? 'Aguarde…' : mode === 'criar' ? 'Criar conta' : mode === 'esqueci' ? 'Enviar link' : 'Entrar'}</button>
+      </form>
+      <div class="login-links">
+        ${mode === 'entrar' ? html`<button class="link" onClick=${() => { setMode('criar'); setErr(''); }}>Criar uma conta</button><button class="link" onClick=${() => { setMode('esqueci'); setErr(''); }}>Esqueci a senha</button>` : html`<button class="link" onClick=${() => { setMode('entrar'); setErr(''); }}>Já tenho conta</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+function NewPassword({ onDone }) {
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (pw.length < 6) return setErr('A senha precisa ter pelo menos 6 caracteres.');
+    setBusy(true);
+    try { await S.setNewPassword(pw); onDone(); } catch (x) { setErr(x.message); setBusy(false); }
+  };
+  return html`<div class="login"><div class="login-card">
+    <h1>Nova senha</h1>
+    <form onSubmit=${submit} class="stack">
+      <${Field} label="Senha nova"><input type="password" autocomplete="new-password" value=${pw} onInput=${(e) => setPw(e.target.value)} /></${Field}>
+      ${err ? html`<p class="error" role="alert">${err}</p>` : null}
+      <button class="btn primary" disabled=${busy}>Salvar senha</button>
+    </form>
+  </div></div>`;
+}
+
+// =====================================================================
+// APP
+// =====================================================================
+function Root() {
+  const [phase, setPhase] = useState('boot');
+  const [user, setUser] = useState(null);
+  const [data, setData] = useState(null);
+  const [notice, setNotice] = useState('');
+
+  const start = async (u, name) => {
+    setUser(u);
+    const local = S.loadLocal(u.id);
+    if (local) { setData(local); setPhase('app'); }
+    else setPhase('loading');
+    if (!S.CLOUD) { if (!local) { const d = emptyData(name || ''); S.save(u.id, d); setData(d); setPhase('app'); } return; }
+    if (S.isDirty(u.id)) { S.retryDirty(u.id); return; }
+    try {
+      const remote = await S.loadRemote(u.id);
+      if (remote) { localStorage.setItem('mani:data:' + u.id, JSON.stringify(remote)); setData(remote); }
+      else if (!local) { const d = emptyData(name || u.name || ''); S.save(u.id, d); setData(d); }
+      setPhase('app');
+    } catch (e) {
+      if (!local) { setNotice(e.message); setPhase('login'); }
+    }
+  };
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const t = await S.consumeHashLogin();
+        if (t === 'recovery') { setPhase('recovery'); return; }
+      } catch (e) { setNotice('O link do e-mail expirou. Entre com sua senha ou peça outro link.'); }
+      const u = S.currentUser();
+      if (u) start(u); else setPhase('login');
+    })();
+  }, []);
+
+  if (phase === 'boot' || phase === 'loading') return html`<div class="center muted">Carregando…</div>`;
+  if (phase === 'recovery') return html`<${NewPassword} onDone=${() => start(S.currentUser())} />`;
+  if (phase === 'login' || !data) return html`<${Login} notice=${notice} onIn=${(u, name) => start(u, name)} />`;
+  return html`<${Main} user=${user} data=${data} setData=${setData} onSignOut=${async () => { await S.signOut(); setData(null); setUser(null); setPhase('login'); }} />`;
+}
+
+function Main({ user, data, setData, onSignOut }) {
+  const [screen, setScreen] = useState('inicio');
+  const [sheet, setSheet] = useState(null);
+  const [toastText, setToast] = useState(null);
+  const [sync, setSync] = useState('saved');
+  const [day, setDay] = useState(today());
+  const tt = useRef(null);
+  const mainRef = useRef(null);
+
+  useEffect(() => S.onSyncStatus(setSync), []);
+  useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [screen]);
+  // virou o dia com o app aberto
+  useEffect(() => { const i = setInterval(() => setDay((d) => d), 60000); return () => clearInterval(i); }, []);
+
+  const update = (fn) => setData((d) => { const n = structuredClone(d); fn(n); S.save(user.id, n); return n; });
+  const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
+  const open = (s) => setSheet(s);
+  const close = () => setSheet(null);
+  const go = (s) => { setScreen(s); setSheet(null); };
+  const profiles = useMemo(() => clientProfiles(data), [data]);
+  const depLine = data.settings.deposit.on ? '\n\nPara garantir o horário, peço um sinal de ' + money(num(data.settings.deposit.value)) + ' no Pix. Ele é descontado no dia.' : '';
+
+  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, depLine, user, sync, onSignOut, screen };
+
+  // Converte lead em cliente (sem duplicar)
+  ctx.leadToClient = (n, leadId) => {
+    const l = n.leads.find((x) => x.id === leadId);
+    if (!l) return null;
+    let c = l.clientId && n.clients.find((x) => x.id === l.clientId);
+    if (!c) {
+      c = { id: uid(), name: l.name, phone: l.phone || '', handle: l.handle || '', origin: l.origin, bday: l.bday || '', interest: l.interest || '', pref: '', notes: l.note || '', refs: 0, createdAt: today(), fromLead: l.id };
+      n.clients.push(c);
+    }
+    l.stage = 2; l.clientId = c.id;
+    n.appts.forEach((a) => { if (a.leadId === l.id) { a.clientId = c.id; } });
+    return c;
+  };
+
+  const titles = { inicio: data.profile.name ? 'Olá, ' + first(data.profile.name) + '!' : 'Olá! Seu dia', agenda: 'Agenda', leads: 'Leads', clientes: 'Clientes', fin: 'Caixa', servicos: 'Serviços e preços' };
+  const TABS = [['inicio', 'Início'], ['agenda', 'Agenda'], ['leads', 'Leads'], ['clientes', 'Clientes'], ['fin', 'Caixa']];
+
+  return html`<div class="app">
+    <header class="top">
+      <div class="top-text">
+        ${screen === 'servicos' ? html`<button class="back" onClick=${() => go('inicio')}><${Icon} d=${P.left} size=${16} /> Voltar</button>` : html`<span class="muted small">${longToday()}</span>`}
+        <h1>${titles[screen]}</h1>
+      </div>
+      <button class="avatar" aria-label="Minha conta" onClick=${() => open({ type: 'conta' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : null}</button>
+    </header>
+    ${sync === 'offline' ? html`<div class="offline">Sem internet: o que você fizer fica salvo no aparelho e sobe quando a conexão voltar.</div>` : null}
+    <main ref=${mainRef} class="content">
+      ${screen === 'inicio' ? html`<${Inicio} ...${ctx} />` : null}
+      ${screen === 'agenda' ? html`<${Agenda} ...${ctx} />` : null}
+      ${screen === 'leads' ? html`<${Leads} ...${ctx} />` : null}
+      ${screen === 'clientes' ? html`<${Clientes} ...${ctx} />` : null}
+      ${screen === 'fin' ? html`<${Caixa} ...${ctx} />` : null}
+      ${screen === 'servicos' ? html`<${Servicos} ...${ctx} />` : null}
+    </main>
+    <nav class="tabs" aria-label="Menu">
+      ${TABS.map(([id, label]) => html`<button class=${'tab' + (screen === id ? ' on' : '')} aria-current=${screen === id ? 'page' : null} onClick=${() => go(id)}><${Icon} d=${P[id]} size=${22} /><span>${label}</span></button>`)}
+    </nav>
+    ${sheet ? html`<${SheetRouter} sheet=${sheet} ctx=${ctx} />` : null}
+    ${toastText ? html`<div class="toast" role="status">${toastText}</div>` : null}
+  </div>`;
+}
+
+function SheetRouter({ sheet, ctx }) {
+  const M = {
+    msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
+    cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
+    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet
+  };
+  const C = M[sheet.type];
+  return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
+}
+
+// =====================================================================
+// INÍCIO
+// =====================================================================
+function Inicio(ctx) {
+  const { data, profiles, open, go, update } = ctx;
+  const T = today();
+  const todays = data.appts.filter((a) => a.day === T).sort((a, b) => toMin(a.time) - toMin(b.time));
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const next = todays.find((a) => !a.paid && toMin(a.time) + (a.dur || 30) > nowMin) || todays.find((a) => !a.paid);
+  const leadsToday = data.leads.filter((l) => l.stage === 0 && (!l.ret || l.ret <= T));
+  const bdays = profiles.filter((c) => c.bdIn <= 6).sort((a, b) => a.bdIn - b.bdIn);
+  const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30))).slice(0, 6);
+  const month = T.slice(0, 7);
+  const monthTotal = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
+  const showInstall = !isStandalone() && !data.settings.installHidden;
+
+  return html`
+    ${showInstall ? html`<section class="card tint">
+      <strong>Instale o app na tela de início</strong>
+      <span class="small">Assim ele abre em tela cheia, igual a um app.</span>
+      <div class="row gap"><button class="btn small primary" onClick=${() => open({ type: 'install' })}>Ver como</button><button class="btn small ghost" onClick=${() => update((n) => { n.settings.installHidden = true; })}>Agora não</button></div>
+    </section>` : null}
+    ${!data.settings.servicesChecked ? html`<section class="card tint">
+      <strong>Confira seus serviços e preços</strong>
+      <span class="small">Deixei alguns serviços de exemplo. Ajuste nomes, preços e duração: a agenda e o caixa usam essa tabela.</span>
+      <button class="btn small primary self-start" onClick=${() => go('servicos')}>Conferir serviços</button>
+    </section>` : null}
+
+    <section class="card">
+      <div class="row between baseline"><h2>Próximo atendimento</h2><span class="muted small">${todays.length} hoje</span></div>
+      ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${todays.length ? 'Todos os atendimentos de hoje já foram pagos.' : 'Nenhum horário hoje.'}</p>`}
+      <div class="row gap">
+        <button class="btn primary grow" onClick=${() => open({ type: 'newAppt' })}><${Icon} d=${P.plus} /> Novo horário</button>
+        <button class="btn ghost grow" onClick=${() => go('agenda')}>Ver agenda</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row between baseline"><h2>Leads para retornar hoje</h2>${leadsToday.length ? html`<span class="muted small">${leadsToday.length}</span>` : null}</div>
+      ${leadsToday.length === 0 ? html`<p class="muted small">Nenhum lead esperando retorno.</p>` : null}
+      ${leadsToday.slice(0, 5).map((l) => html`<div class="line">
+        <div class="grow col"><strong>${l.name}</strong><span class="muted small">${l.origin}${l.note ? ' · ' + l.note : ''}</span></div>
+        <button class="btn small outline-green" onClick=${() => open(leadMsgSheet(ctx, l))}>Chamar</button>
+      </div>`)}
+      <div class="row gap">
+        <button class="link" onClick=${() => go('leads')}>Ver todos os leads</button>
+        <button class="link" onClick=${() => open({ type: 'leadForm' })}>+ Novo lead</button>
+      </div>
+    </section>
+
+    ${bdays.length ? html`<section class="card">
+      <h2>Aniversários da semana</h2>
+      ${bdays.map((c) => html`<div class="line">
+        <div class="grow col"><strong>${c.name}</strong><span class="muted small">${c.bdIn === 0 ? 'hoje' : c.bdIn === 1 ? 'amanhã' : 'dia ' + c.bday}${c.fav ? ' · gosta de ' + c.fav.toLowerCase() : ''}</span></div>
+        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', title: 'Aniversário', to: c.name, phone: c.phone, text: TXT.bday(c.name) })}>Parabéns</button>
+      </div>`)}
+    </section>` : null}
+
+    ${callNow.length ? html`<section class="card">
+      <div class="col"><h2>Hora de chamar</h2><span class="muted small">Passaram do tempo que costumam voltar</span></div>
+      ${callNow.map((c) => { const [, text, title] = clientMessage(c); return html`<div class="line">
+        <div class="grow col"><span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : ''}${lastShort(c)}</span></div>
+        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', title, to: c.name, phone: c.phone, text })}>Chamar</button>
+      </div>`; })}
+    </section>` : null}
+
+    <section class="card dark">
+      <div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[pd(T).getMonth()]}</span><strong class="big">${money(monthTotal)}</strong></div>
+      <button class="btn small white" onClick=${() => go('fin')}>Ver caixa</button>
+    </section>
+
+    <div class="grid2">
+      <button class="btn ghost tall" onClick=${() => go('servicos')}>Serviços e preços</button>
+      <button class="btn ghost tall" onClick=${() => open({ type: 'gasto' })}>Lançar gasto</button>
+    </div>`;
+}
+
+function leadMsgSheet(ctx, l) {
+  const ig = l.origin === 'Instagram' && l.handle && !l.phone;
+  return {
+    type: 'msg', title: 'Retorno do lead', to: l.name, phone: l.phone, handle: ig ? l.handle : '', text: TXT.lead(l.name, l.interest),
+    onSent: () => ctx.update((n) => { const x = n.leads.find((y) => y.id === l.id); if (x && x.stage === 0) { x.ret = addD(today(), 2); x.contacted = today(); } })
+  };
+}
+
+// =====================================================================
+// AGENDA
+// =====================================================================
+function apptStatus(a) {
+  if (a.paid) return ['Pago', '#E3F4EA', '#0F6B3A'];
+  return a.confirmed ? ['Confirmado', '#E3F4EA', '#0F6B3A'] : ['A confirmar', '#FDF0DC', '#8A5300'];
+}
+
+function ApptRow({ a, ctx, compact }) {
+  const { data, open, update, depLine } = ctx;
+  const name = apptName(data, a);
+  const phone = apptPhone(data, a);
+  const svc = (a.services || []).join(' + ');
+  const [st, bg, fg] = apptStatus(a);
+  const confirm = () => {
+    update((n) => { const x = n.appts.find((y) => y.id === a.id); if (x) x.confirmed = true; });
+    open({ type: 'msg', title: 'Confirmar horário', to: name, phone, text: TXT.confirm(name, a.day, a.time, svc, depLine) });
+  };
+  return html`<article class=${compact ? 'appt compact' : 'card appt'}>
+    <div class="row gap12 start">
+      <div class="col center-x time-col"><strong class="time">${a.time}</strong><span class="muted small">${a.dur} min</span></div>
+      <div class="grow col">
+        <strong>${name}</strong>
+        <span class="muted small">${svc} · ${money(a.price)}</span>
+        ${a.paid ? html`<span class="small green">Pago · ${(a.pays || []).map((p) => p.method).join(' + ')}</span>` : data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido na confirmação</span>` : null}
+      </div>
+      <span class="badge" style=${{ background: bg, color: fg }}>${st}</span>
+    </div>
+    ${!a.paid ? html`<div class="row gap wrap">
+      ${!a.confirmed ? html`<button class="btn small green-solid" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', title: 'Lembrete', to: name, phone, text: TXT.remind(name, a.day, a.time, svc) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
+      <button class="btn small primary" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
+      <button class="btn small ghost" onClick=${() => open({ type: 'appt', id: a.id })}>Mais</button>
+    </div>` : compact ? null : html`<div class="row gap"><button class="link small" onClick=${() => open({ type: 'appt', id: a.id })}>Mais opções</button></div>`}
+  </article>`;
+}
+
+function ApptMenu({ data, s, open, close, update, toast }) {
+  const a = data.appts.find((x) => x.id === s.id);
+  if (!a) return null;
+  const name = apptName(data, a);
+  const [ask, setAsk] = useState(false);
+  return html`<${Sheet} title=${name + ' · ' + a.time} onClose=${close}>
+    <p class="muted small">${dayLabel(a.day)} · ${(a.services || []).join(' + ')} · ${money(a.price)}</p>
+    <div class="stack">
+      ${!a.paid ? html`<button class="btn ghost" onClick=${() => open({ type: 'resched', id: a.id })}>Remarcar</button>` : null}
+      ${a.paid ? html`<button class="btn ghost" onClick=${() => { update((n) => { const x = n.appts.find((y) => y.id === a.id); x.paid = false; x.pays = []; }); toast('Pagamento desfeito.'); close(); }}>Desfazer pagamento</button>` : null}
+      ${a.clientId ? html`<button class="btn ghost" onClick=${() => open({ type: 'client', id: a.clientId })}>Ver ficha da cliente</button>` : null}
+      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>Cancelar horário</button>` : html`<div class="card tint"><strong>Cancelar este horário?</strong><div class="row gap"><button class="btn small danger" onClick=${() => { update((n) => { n.appts = n.appts.filter((y) => y.id !== a.id); }); toast('Horário cancelado.'); close(); }}>Sim, cancelar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
+    </div>
+  </${Sheet}>`;
+}
+
+function Agenda(ctx) {
+  const { data, day, setDay, open } = ctx;
+  const T = today();
+  const ws = addD(day, -pd(day).getDay());
+  const count = (id) => data.appts.filter((a) => a.day === id).length;
+  const list = data.appts.filter((a) => a.day === day).sort((a, b) => toMin(a.time) - toMin(b.time));
+  const dayTotal = list.reduce((t, a) => t + (a.price || 0), 0);
+  return html`
+    <div class="row gap6">
+      <button class="icon-btn boxed" aria-label="Semana anterior" onClick=${() => setDay(addD(day, -7))}><${Icon} d=${P.left} /></button>
+      <button class="btn ghost grow cap" onClick=${() => open({ type: 'cal', mode: 'agenda', month: day.slice(0, 7) })}><${Icon} d=${P.cal} size=${16} /> ${MONTHS[pd(day).getMonth()]} ${pd(day).getFullYear()}</button>
+      <button class="icon-btn boxed" aria-label="Próxima semana" onClick=${() => setDay(addD(day, 7))}><${Icon} d=${P.right} /></button>
+    </div>
+    <div class="week">
+      ${[0, 1, 2, 3, 4, 5, 6].map((i) => {
+        const id = addD(ws, i); const sel = id === day; const n = count(id);
+        return html`<button class=${'wday' + (sel ? ' on' : '') + (id === T ? ' today' : '')} onClick=${() => setDay(id)} aria-label=${dayLabel(id) + (n ? ', ' + n + ' horários' : '')}>
+          <span class="small">${WDS[i]}</span><strong>${pd(id).getDate()}</strong><span class="tiny">${n ? n + ' hor.' : ''}</span>
+        </button>`;
+      })}
+    </div>
+    <div class="row between">
+      <strong>${day === T ? 'Hoje, ' : ''}${dayLabel(day)}</strong>
+      ${day !== T ? html`<button class="link" onClick=${() => setDay(T)}>Voltar para hoje</button>` : list.length ? html`<span class="muted small">${money(dayTotal)} no dia</span>` : null}
+    </div>
+    <button class="btn primary" onClick=${() => open({ type: 'newAppt', day: day < T ? T : day })}><${Icon} d=${P.plus} /> Novo horário</button>
+    ${list.length === 0 ? html`<p class="empty">Nenhum horário marcado neste dia.</p>` : null}
+    ${list.map((a) => html`<${ApptRow} key=${a.id} a=${a} ctx=${ctx} />`)}`;
+}
+
+function CalSheet({ data, s, open, close, setDay }) {
+  const [month, setMonth] = useState(s.month);
+  const [y, m] = month.split('-').map(Number);
+  const pad = new Date(y, m - 1, 1).getDay();
+  const dim = new Date(y, m, 0).getDate();
+  const T = today();
+  const shift = (k) => { const dt = new Date(y, m - 1 + k, 1); setMonth(dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')); };
+  const pick = (id) => {
+    if (s.mode === 'agenda') { setDay(id); close(); }
+    else if (s.back) open({ ...s.back, day: id });
+  };
+  const selected = s.selected || null;
+  return html`<${Sheet} title=${s.mode === 'agenda' ? 'Calendário' : 'Escolha o dia'} onClose=${s.back ? () => open(s.back) : close}>
+    <div class="row between">
+      <button class="icon-btn boxed" aria-label="Mês anterior" onClick=${() => shift(-1)}><${Icon} d=${P.left} /></button>
+      <strong class="cap">${MONTHS[m - 1]} ${y}</strong>
+      <button class="icon-btn boxed" aria-label="Próximo mês" onClick=${() => shift(1)}><${Icon} d=${P.right} /></button>
+    </div>
+    <div class="calgrid">
+      ${WDS.map((w) => html`<span class="muted tiny center-t">${w[0]}</span>`)}
+      ${Array.from({ length: pad }).map(() => html`<span />`)}
+      ${Array.from({ length: dim }).map((_, i) => {
+        const id = y + '-' + String(m).padStart(2, '0') + '-' + String(i + 1).padStart(2, '0');
+        const n = data.appts.filter((a) => a.day === id).length;
+        const blocked = s.mode !== 'agenda' && id < T;
+        return html`<button class=${'cday' + (id === selected ? ' on' : '') + (id === T ? ' today' : '')} disabled=${blocked} onClick=${() => pick(id)}><span>${i + 1}</span><span class="tiny">${n || ''}</span></button>`;
+      })}
+    </div>
+    <p class="muted small">${s.mode === 'agenda' ? 'O número embaixo do dia mostra quantos horários tem.' : 'Dias que já passaram ficam apagados.'}</p>
+  </${Sheet}>`;
+}
+
+// ---------- Novo horário ----------
+function NewApptSheet(ctx) {
+  const { data, s, open, close, update, toast, depLine, setDay, go } = ctx;
+  const [st, setSt] = useState(() => ({
+    person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', confirm: true,
+    newName: '', newPhone: '', ...(s.keep || {})
+  }));
+  const set = (p) => setSt((x) => ({ ...x, ...p }));
+  const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
+  const dur = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].dur : 0), 0);
+  const price = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0);
+  const times = freeTimes(data, st.day, dur || 30);
+  const time = times.includes(st.time) ? st.time : '';
+  const people = data.clients.map((c) => ({ key: 'c:' + c.id, label: c.name, name: c.name, phone: c.phone }))
+    .concat(data.leads.filter((l) => l.stage < 2).map((l) => ({ key: 'l:' + l.id, label: l.name + ' (lead)', name: l.name, phone: l.phone, interest: l.interest })))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const q = norm(st.query.trim());
+  const shown = people.filter((p) => (!q || norm(p.label).includes(q)) || p.key === st.person).slice(0, q ? 30 : 12);
+  const isNew = st.person === 'new';
+  const who = isNew ? (st.newName.trim() ? { name: st.newName.trim(), phone: st.newPhone } : null) : people.find((p) => p.key === st.person);
+  const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? 'Escolha um horário livre.' : '';
+  const T = today();
+  const keepBack = { type: 'newAppt', keep: { ...st, time } };
+
+  const save = () => {
+    if (missing) return;
+    const svc = st.services.join(' + ');
+    let clientId = null, leadId = null, name = who.name, phone = who.phone || '';
+    update((n) => {
+      if (isNew) {
+        const c = { id: uid(), name, phone: st.newPhone, origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, createdAt: T };
+        n.clients.push(c); clientId = c.id;
+      } else if (st.person.startsWith('c:')) clientId = st.person.slice(2);
+      else {
+        leadId = st.person.slice(2);
+        const l = n.leads.find((x) => x.id === leadId);
+        if (l) { l.stage = 1; l.note = 'Agendou para ' + dayLabel(st.day); l.ret = ''; }
+      }
+      n.appts.push({ id: uid(), day: st.day, time, dur: dur || 30, clientId, leadId, name, services: st.services.slice(), price, confirmed: false, paid: false, createdAt: new Date().toISOString() });
+    });
+    setDay(st.day);
+    if (leadId) toast(first(name) + ' foi para Agendou.');
+    else toast('Horário marcado para ' + dayLabel(st.day) + ' às ' + time + '.');
+    if (st.confirm) open({ type: 'msg', title: 'Confirmar horário', to: name, phone, text: TXT.booked(name, st.day, time, svc, depLine) });
+    else close();
+  };
+
+  return html`<${Sheet} title="Novo horário" onClose=${close} footer=${html`
+      ${missing ? html`<span class="muted small center-t">${missing}</span>` : null}
+      <button class="btn primary" disabled=${!!missing} onClick=${save}>${time ? 'Marcar ' + dayLabel(st.day) + ' às ' + time : 'Marcar horário'}</button>`}>
+    <div class="section">
+      <h3>Para quem?</h3>
+      <div class="search"><${Icon} d=${P.search} size=${16} /><input type="search" placeholder="Buscar cliente ou lead" value=${st.query} onInput=${(e) => set({ query: e.target.value })} /></div>
+      <div class="pills">
+        ${shown.map((p) => html`<${Pill} on=${st.person === p.key} onClick=${() => set({ person: p.key, services: st.services.length ? st.services : (p.interest && svcBy[p.interest] ? [p.interest] : st.services) })}>${p.label}</${Pill}>`)}
+        <${Pill} on=${isNew} onClick=${() => set({ person: 'new', newName: st.newName || st.query })}>+ Cliente nova</${Pill}>
+      </div>
+      ${q && shown.length === 0 ? html`<p class="muted small">Ninguém com esse nome. Toque em "+ Cliente nova".</p>` : null}
+      ${isNew ? html`<div class="grid2">
+        <${Field} label="Nome"><input value=${st.newName} onInput=${(e) => set({ newName: e.target.value })} autocapitalize="words" /></${Field}>
+        <${Field} label="WhatsApp"><input type="tel" inputmode="tel" value=${st.newPhone} onInput=${(e) => set({ newPhone: maskPhone(e.target.value) })} placeholder="(11) 90000-0000" /></${Field}>
+      </div>` : null}
+    </div>
+    <div class="section">
+      <h3>Serviços</h3>
+      <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => set({ services: st.services.includes(x.name) ? st.services.filter((n) => n !== x.name) : st.services.concat([x.name]) })}>${x.name}</${Pill}>`)}</div>
+      <span class="muted small">${st.services.length ? 'Duração ' + dur + ' min · ' + money(price) + ' (da sua tabela)' : 'A duração e o preço vêm da sua tabela.'}</span>
+    </div>
+    <div class="section">
+      <h3>Dia</h3>
+      <div class="week">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const id = addD(T, i); return html`<button class=${'wday' + (st.day === id ? ' on' : '')} onClick=${() => set({ day: id })}><span class="small">${i === 0 ? 'Hoje' : WDS[pd(id).getDay()]}</span><strong>${pd(id).getDate()}</strong></button>`; })}</div>
+      <div class="row between"><span class="muted small">Dia escolhido: ${dayLabel(st.day)}</span><button class="link small" onClick=${() => open({ type: 'cal', mode: 'novo', month: st.day.slice(0, 7), selected: st.day, back: keepBack })}>Outra data</button></div>
+    </div>
+    <div class="section">
+      <h3>Horários livres</h3>
+      ${times.length === 0 ? html`<p class="muted small">Sem horário livre neste dia para essa duração. Escolha outro dia.</p>` : html`<div class="pills">${times.map((t) => html`<${Pill} small on=${time === t} onClick=${() => set({ time: t })}>${t}</${Pill}>`)}</div>`}
+    </div>
+    <div class="row between section">
+      <div class="col"><strong>Mandar confirmação no WhatsApp</strong><span class="muted small">Abre a mensagem pronta para você enviar.</span></div>
+      <${Toggle} label="Mandar confirmação" on=${st.confirm} onClick=${() => set({ confirm: !st.confirm })} />
+    </div>
+  </${Sheet}>`;
+}
+
+// ---------- Remarcar ----------
+function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
+  const a = data.appts.find((x) => x.id === s.id);
+  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', notify: true, ...(s.keep || {}) });
+  if (!a) return null;
+  const set = (p) => setSt((x) => ({ ...x, ...p }));
+  const T = today();
+  const times = freeTimes(data, st.day, a.dur || 30, a.id).filter((t) => !(st.day === a.day && t === a.time));
+  const time = times.includes(st.time) ? st.time : '';
+  const name = apptName(data, a);
+  const svc = (a.services || []).join(' + ');
+  const save = () => {
+    if (!time) return;
+    update((n) => { const x = n.appts.find((y) => y.id === a.id); x.day = st.day; x.time = time; x.confirmed = false; });
+    setDay(st.day);
+    toast('Horário de ' + first(name) + ' remarcado para ' + dayLabel(st.day) + ' às ' + time + '.');
+    if (st.notify) open({ type: 'msg', title: 'Avisar remarcação', to: name, phone: apptPhone(data, a), text: TXT.resched(name, st.day, time, svc) });
+    else close();
+  };
+  return html`<${Sheet} title="Remarcar" onClose=${close} footer=${html`<button class="btn primary" disabled=${!time} onClick=${save}>${time ? 'Remarcar para ' + dayLabel(st.day) + ' às ' + time : 'Escolha o novo horário'}</button>`}>
+    <div class="card tint"><strong>${name} · ${svc} · ${a.dur} min</strong><span class="small">Estava em ${dayLabel(a.day)} às ${a.time}</span></div>
+    <div class="section">
+      <h3>Novo dia</h3>
+      <div class="week">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const id = addD(T, i); return html`<button class=${'wday' + (st.day === id ? ' on' : '')} onClick=${() => set({ day: id })}><span class="small">${i === 0 ? 'Hoje' : WDS[pd(id).getDay()]}</span><strong>${pd(id).getDate()}</strong></button>`; })}</div>
+      <div class="row between"><span class="muted small">${dayLabel(st.day)}</span><button class="link small" onClick=${() => open({ type: 'cal', mode: 'remarcar', month: st.day.slice(0, 7), selected: st.day, back: { type: 'resched', id: a.id, keep: st } })}>Outra data</button></div>
+    </div>
+    <div class="section">
+      <h3>Horários livres</h3>
+      ${times.length === 0 ? html`<p class="muted small">Sem horário livre neste dia.</p>` : html`<div class="pills">${times.map((t) => html`<${Pill} small on=${time === t} onClick=${() => set({ time: t })}>${t}</${Pill}>`)}</div>`}
+    </div>
+    <div class="row between section">
+      <div class="col"><strong>Avisar no WhatsApp</strong><span class="muted small">Abre a mensagem pronta com o novo horário.</span></div>
+      <${Toggle} label="Avisar no WhatsApp" on=${st.notify} onClick=${() => set({ notify: !st.notify })} />
+    </div>
+  </${Sheet}>`;
+}
+
+// ---------- Marcar pago ----------
+function PaySheet(ctx) {
+  const { data, s, close, update, toast, leadToClient } = ctx;
+  const a = data.appts.find((x) => x.id === s.id);
+  const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
+  const prev = useMemo(() => {
+    if (!a || !a.clientId) return '';
+    const last = data.appts.filter((x) => x.paid && x.clientId === a.clientId && x.pays && x.pays[0]).sort((p, q) => (p.day < q.day ? 1 : -1))[0];
+    return last ? last.pays[0].method : '';
+  }, []);
+  const [st, setSt] = useState(() => ({ services: (a.services || []).slice(), pays: [{ method: prev || 'Pix', value: '' }], total: '' }));
+  if (!a) return null;
+  const set = (p) => setSt((x) => ({ ...x, ...p }));
+  const tableTotal = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0) || a.price || 0;
+  const total = st.total !== '' ? num(st.total) : tableTotal;
+  const amounts = st.pays.map((p, i) => (i < st.pays.length - 1 ? num(p.value) : 0));
+  const rest = total - amounts.reduce((t, v) => t + v, 0);
+  amounts[amounts.length - 1] = rest;
+  const name = apptName(data, a);
+  const toggleSvc = (n) => {
+    const on = st.services.includes(n);
+    if (on && st.services.length === 1) return;
+    set({ services: on ? st.services.filter((x) => x !== n) : st.services.concat([n]), total: '' });
+  };
+  const toggleMethod = (m) => {
+    const on = st.pays.some((p) => p.method === m);
+    if (on) { if (st.pays.length > 1) set({ pays: st.pays.filter((p) => p.method !== m) }); return; }
+    const half = Math.round((rest / 2) * 100) / 100;
+    set({ pays: st.pays.map((p, i) => (i === st.pays.length - 1 ? { ...p, value: fmt2(half) } : p)).concat([{ method: m, value: '' }]) });
+  };
+  const confirm = () => {
+    if (rest < 0) return;
+    let became = false;
+    update((n) => {
+      const x = n.appts.find((y) => y.id === a.id);
+      if (x.leadId && !x.clientId) { leadToClient(n, x.leadId); became = true; }
+      else if (x.leadId) { const l = n.leads.find((y) => y.id === x.leadId); if (l && l.stage < 2) { leadToClient(n, x.leadId); became = true; } }
+      x.paid = true; x.paidAt = new Date().toISOString();
+      x.services = st.services.slice(); x.price = total; x.confirmed = true;
+      x.items = st.services.map((sv) => ({ service: sv, price: svcBy[sv] ? svcBy[sv].price : total }));
+      x.pays = st.pays.map((p, i) => ({ method: p.method, amount: Math.round(amounts[i] * 100) / 100 })).filter((p) => p.amount > 0);
+      if (!x.pays.length) x.pays = [{ method: st.pays[st.pays.length - 1].method, amount: 0 }];
+    });
+    toast(became ? first(name) + ' fez o primeiro atendimento e virou cliente.' : 'Pagamento de ' + first(name) + ' registrado.');
+    close();
+  };
+  return html`<${Sheet} title=${'Marcar pago · ' + name} onClose=${close} footer=${html`<button class="btn primary" disabled=${rest < 0} onClick=${confirm}>Confirmar ${money(total)}</button>`}>
+    <div class="section">
+      <h3>O que ela fez</h3>
+      <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => toggleSvc(x.name)}>${x.name}</${Pill}>`)}</div>
+    </div>
+    <div class="row between section">
+      <strong>Total</strong>
+      <div class="money-in"><span>R$</span><input inputmode="decimal" aria-label="Total" value=${st.total !== '' ? st.total : fmt2(tableTotal)} onInput=${(e) => set({ total: e.target.value })} /></div>
+    </div>
+    <div class="section">
+      <h3>Forma de pagamento</h3>
+      <span class="muted small">${prev ? 'Da última vez ela pagou com ' + prev + '. Já deixei marcado.' : 'Toque em mais de uma se ela dividiu o pagamento.'}</span>
+      <div class="pills">${METHODS.map((m) => html`<${Pill} on=${st.pays.some((p) => p.method === m)} onClick=${() => toggleMethod(m)}>${m}</${Pill}>`)}</div>
+      ${st.pays.length > 1 ? html`<div class="stack">${st.pays.map((p, i) => html`<div class="row between">
+        <span>${p.method}</span>
+        ${i < st.pays.length - 1 ? html`<div class="money-in"><span>R$</span><input inputmode="decimal" aria-label=${'Valor em ' + p.method} value=${p.value} onInput=${(e) => set({ pays: st.pays.map((q, j) => (j === i ? { ...q, value: e.target.value } : q)) })} /></div>` : html`<strong>${money(Math.max(0, amounts[i]))} <span class="muted small">(o que falta)</span></strong>`}
+      </div>`)}</div>` : null}
+      ${rest < 0 ? html`<p class="error">Os valores passam do total em ${money(-rest)}. Diminua algum.</p>` : null}
+    </div>
+  </${Sheet}>`;
+}
+
+// ---------- Mensagem pronta ----------
+function MsgSheet({ s, close }) {
+  const [text, setText] = useState(s.text);
+  const [copied, setCopied] = useState(false);
+  const ig = !!s.handle;
+  const hasPhone = !!waNumber(s.phone);
+  const link = ig ? 'https://ig.me/m/' + s.handle.replace('@', '') : waLink(s.phone, text);
+  const go = () => {
+    if (ig) { try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (e) { /* segue */ } }
+    if (s.onSent) s.onSent();
+    setTimeout(close, 300);
+  };
+  return html`<${Sheet} title=${s.title} onClose=${close} footer=${html`
+      <a class=${'btn ' + (ig ? 'black' : 'green-solid')} href=${link} target="_blank" rel="noopener" onClick=${go}><${Icon} d=${ig ? P.ig : P.wa} /> ${ig ? 'Copiar e abrir o Instagram' : 'Abrir no WhatsApp'}</a>
+      <button class="btn ghost" onClick=${async () => { try { await navigator.clipboard.writeText(text); setCopied(true); } catch (e) { setCopied(false); } }}>${copied ? 'Copiado!' : 'Só copiar o texto'}</button>`}>
+    <span class="muted small">Para: <strong>${s.to}</strong>${s.phone ? ' · ' + s.phone : ''}${ig ? ' · ' + s.handle : ''}</span>
+    <textarea class="msg" rows="7" aria-label="Mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
+    <span class="muted small">${ig ? 'O Instagram não deixa abrir com texto pronto. O app copia a mensagem e abre a conversa: é só colar e enviar.' : hasPhone ? 'A mensagem abre pronta no WhatsApp. Você pode mudar o texto aqui antes.' : 'Sem número salvo: o WhatsApp vai pedir para você escolher o contato.'}</span>
+  </${Sheet}>`;
+}
+
+function GroupSheet({ s, close }) {
+  const [text, setText] = useState(s.text);
+  const [sent, setSent] = useState([]);
+  return html`<${Sheet} title="Mensagem para o grupo" onClose=${close}>
+    <textarea class="msg" rows="5" aria-label="Mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
+    <span class="muted small">Toque em cada nome para abrir a conversa com a mensagem pronta. O app troca [nome] pelo nome de cada uma.</span>
+    <div class="stack">${s.people.map((c) => html`<div class="line">
+      <div class="grow col"><strong>${c.name}</strong><span class="muted small">${c.phone || 'sem número salvo'}</span></div>
+      <a class=${'btn small ' + (sent.includes(c.id) ? 'ghost' : 'green-solid')} href=${waLink(c.phone, text.replace(/\[nome\]/g, first(c.name)))} target="_blank" rel="noopener" onClick=${() => setSent((x) => x.concat([c.id]))}>${sent.includes(c.id) ? 'Aberta' : 'Abrir'}</a>
+    </div>`)}</div>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// LEADS
+// =====================================================================
+function Leads(ctx) {
+  const { data, open, update, toast, leadToClient } = ctx;
+  const [filter, setFilter] = useState('ativos');
+  const counts = STAGES.map((_, i) => data.leads.filter((l) => l.stage === i).length);
+  const FIL = [['ativos', 'Em aberto'], [0, 'Interessadas'], [1, 'Agendaram'], [2, 'Clientes']];
+  const list = data.leads.filter((l) => (filter === 'ativos' ? l.stage < 2 : l.stage === filter))
+    .sort((a, b) => (a.stage - b.stage) || ((a.ret || '9') < (b.ret || '9') ? -1 : 1));
+  const T = today();
+  return html`
+    <section class="card funnel">
+      ${STAGES.map((st, i) => html`<div class="col center-x"><strong class="big" style=${{ color: st.fg }}>${counts[i]}</strong><span class="small">${st.label}</span></div>`)}
+    </section>
+    <button class="btn primary" onClick=${() => open({ type: 'leadForm' })}><${Icon} d=${P.plus} /> Novo lead</button>
+    <div class="pills scroll-x">${FIL.map(([id, label]) => html`<${Pill} on=${filter === id} onClick=${() => setFilter(id)}>${label}</${Pill}>`)}</div>
+    ${list.length === 0 ? html`<p class="empty">${data.leads.length === 0 ? 'Nenhum lead ainda. Quando alguém perguntar preço ou horário, toque em "Novo lead" para não esquecer de responder.' : 'Nenhum lead neste filtro.'}</p>` : null}
+    ${list.map((l) => {
+      const st = STAGES[l.stage];
+      const ig = l.origin === 'Instagram' && l.handle && !l.phone;
+      const late = l.stage === 0 && l.ret && l.ret <= T;
+      return html`<article class="card" key=${l.id}>
+        <div class="row between start">
+          <div class="col grow"><strong>${l.name}</strong><span class="muted small">${l.origin} · ${l.interest || 'interesse a definir'}</span>${l.phone || l.handle ? html`<span class="muted small">${l.phone || l.handle}</span>` : null}</div>
+          <span class="badge" style=${{ background: st.bg, color: st.fg }}>${st.label}</span>
+        </div>
+        ${l.note ? html`<p class="small note">${l.note}</p>` : null}
+        ${l.stage === 0 ? html`<span class=${'small ' + (late ? 'amber' : 'muted')}>${l.ret ? (late ? 'Retornar hoje' : 'Retornar ' + dayLabel(l.ret)) : ''}</span>` : null}
+        <div class="row gap wrap">
+          <button class=${'btn small ' + (ig ? 'black' : 'green-solid')} onClick=${() => open(leadMsgSheet(ctx, l))}><${Icon} d=${ig ? P.ig : P.wa} size=${16} /> ${ig ? 'Instagram' : 'WhatsApp'}</button>
+          ${l.stage === 0 ? html`<button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'l:' + l.id, services: l.interest && data.services.some((x) => x.name === l.interest) ? [l.interest] : [] })}>Agendar horário</button>` : null}
+          ${l.stage === 1 ? html`<button class="btn small primary" onClick=${() => { update((n) => leadToClient(n, l.id)); toast(first(l.name) + ' virou cliente e já está em Clientes.'); }}>Virou cliente</button>` : null}
+          ${l.stage === 2 && l.clientId ? html`<button class="btn small ghost" onClick=${() => open({ type: 'client', id: l.clientId })}>Ver ficha</button>` : null}
+          <button class="btn small ghost" onClick=${() => open({ type: 'leadForm', id: l.id })}>Editar</button>
+        </div>
+      </article>`;
+    })}`;
+}
+
+function LeadForm({ data, s, close, update, toast, services }) {
+  const l = s.id ? data.leads.find((x) => x.id === s.id) : null;
+  const [f, setF] = useState(() => l ? { ...l } : { name: '', phone: '', handle: '', origin: 'WhatsApp', interest: '', bday: '', note: '', stage: 0 });
+  const [ask, setAsk] = useState(false);
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const save = (e) => {
+    e.preventDefault();
+    const v = { ...f, name: f.name.trim() || 'Novo contato', note: f.note.trim(), handle: f.handle.trim() ? '@' + f.handle.trim().replace(/^@/, '') : '' };
+    update((n) => {
+      if (l) { const i = n.leads.findIndex((x) => x.id === l.id); n.leads[i] = { ...n.leads[i], ...v }; }
+      else n.leads.unshift({ ...v, id: uid(), stage: 0, createdAt: today(), ret: today() });
+    });
+    toast(l ? 'Lead atualizado.' : first(v.name) + ' entrou nos leads. Ela aparece em "Retornar hoje" no Início.');
+    close();
+  };
+  return html`<${Sheet} title=${l ? 'Editar lead' : 'Novo lead'} onClose=${close}>
+    <form class="stack" onSubmit=${save}>
+      <${Field} label="Nome"><input value=${f.name} onInput=${(e) => set({ name: e.target.value })} autocapitalize="words" /></${Field}>
+      <div class="section"><h3>De onde veio</h3><div class="pills">${ORIGINS.map((o) => html`<${Pill} on=${f.origin === o} onClick=${() => set({ origin: o })}>${o}</${Pill}>`)}</div></div>
+      <div class="grid2">
+        <${Field} label="WhatsApp"><input type="tel" inputmode="tel" placeholder="(11) 90000-0000" value=${f.phone} onInput=${(e) => set({ phone: maskPhone(e.target.value) })} /></${Field}>
+        <${Field} label="Instagram"><input autocapitalize="none" placeholder="@usuario" value=${f.handle} onInput=${(e) => set({ handle: e.target.value })} /></${Field}>
+      </div>
+      <div class="section"><h3>Interesse</h3><div class="pills">${data.services.map((x) => html`<${Pill} on=${f.interest === x.name} onClick=${() => set({ interest: f.interest === x.name ? '' : x.name })}>${x.name}</${Pill}>`)}</div></div>
+      <div class="grid2">
+        <${Field} label="Aniversário" hint="Opcional, dia/mês"><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
+        ${l && l.stage === 0 ? html`<${Field} label="Retornar em"><input type="date" value=${f.ret || ''} onInput=${(e) => set({ ret: e.target.value })} /></${Field}>` : html`<span />`}
+      </div>
+      <${Field} label="Observação"><textarea rows="2" value=${f.note} onInput=${(e) => set({ note: e.target.value })} placeholder="Ex.: perguntou preço do alongamento" /></${Field}>
+      <button class="btn primary">Salvar</button>
+      ${l ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir lead</button>` : html`<div class="card tint"><strong>Excluir ${l.name} dos leads?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.leads = n.leads.filter((x) => x.id !== l.id); }); toast('Lead excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
+    </form>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// CLIENTES
+// =====================================================================
+const EMPTY_CF = { fav: '', method: '', origin: '', bday: '', sort: 'nome' };
+const SORTS = { nome: 'Nome', gasto: 'Maior gasto', antiga: 'Sem vir há mais tempo', recente: 'Veio mais recente' };
+const BDF = { mes: 'Faz aniversário este mês', semana: 'Próximos 7 dias' };
+
+function filterClients(profiles, badge, q, cf) {
+  const nq = norm(q.trim());
+  const mm = String(new Date().getMonth() + 1).padStart(2, '0');
+  const sorters = {
+    nome: (a, b) => a.name.localeCompare(b.name), gasto: (a, b) => b.spent - a.spent,
+    antiga: (a, b) => (b.days ?? -1) - (a.days ?? -1), recente: (a, b) => (a.days ?? 99999) - (b.days ?? 99999)
+  };
+  return profiles.filter((c) => (badge === 'Todas' || c.badge === badge) && (!nq || norm(c.name).includes(nq) || (c.phone || '').replace(/\D/g, '').includes(nq.replace(/\D/g, '') || '#'))
+    && (!cf.fav || c.fav === cf.fav) && (!cf.method || c.method === cf.method) && (!cf.origin || c.origin === cf.origin)
+    && (!cf.bday || (cf.bday === 'mes' ? (c.bday || '').endsWith('/' + mm) : c.bdIn <= 6))).sort(sorters[cf.sort]);
+}
+
+function Clientes(ctx) {
+  const { data, profiles, open } = ctx;
+  const [badge, setBadge] = useState('Todas');
+  const [q, setQ] = useState('');
+  const [cf, setCf] = useState(EMPTY_CF);
+  const shown = filterClients(profiles, badge, q, cf);
+  const active = [cf.fav, cf.method, cf.origin, cf.bday && BDF[cf.bday]].filter(Boolean);
+  const anyFilter = badge !== 'Todas' || active.length > 0 || !!q;
+  const FIL = ['Todas', 'Nova', 'Fiel', 'VIP', 'Voltou', 'Sumida'];
+  const groupText = cf.bday ? GROUP_TXT.bday : GROUP_TXT[badge];
+  return html`
+    <div class="row gap">
+      <div class="search grow"><${Icon} d=${P.search} size=${16} /><input type="search" placeholder="Buscar por nome" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
+      <button class=${'btn ghost' + (active.length ? ' on' : '')} onClick=${() => open({ type: 'filters', cf, setCf, profiles, badge, q })}><${Icon} d=${P.filter} size=${16} /> ${active.length ? 'Filtros (' + active.length + ')' : 'Filtros'}</button>
+    </div>
+    ${active.length || cf.sort !== 'nome' ? html`<div class="row between"><span class="muted small">${active.concat(cf.sort !== 'nome' ? ['ordem: ' + SORTS[cf.sort].toLowerCase()] : []).join(' · ')}</span><button class="link small" onClick=${() => setCf(EMPTY_CF)}>Limpar</button></div>` : null}
+    <div class="pills scroll-x">${FIL.map((f) => html`<${Pill} on=${badge === f} onClick=${() => setBadge(f)}>${f}${f === 'Todas' ? '' : ' (' + profiles.filter((x) => x.badge === f).length + ')'}</${Pill}>`)}</div>
+    <div class="row gap">
+      <button class="btn primary grow" onClick=${() => open({ type: 'clientForm' })}><${Icon} d=${P.plus} /> Nova cliente</button>
+      ${anyFilter && shown.length > 0 ? html`<button class="btn outline-green grow" onClick=${() => open({ type: 'group', text: groupText, people: shown })}><${Icon} d=${P.wa} size=${16} /> Mensagem para ${shown.length === 1 ? first(shown[0].name) : 'as ' + shown.length}</button>` : null}
+    </div>
+    ${shown.length === 0 ? html`<p class="empty">${data.clients.length === 0 ? 'Nenhuma cliente ainda. Elas entram aqui quando você cadastra, marca um horário para alguém novo ou quando um lead vira cliente.' : 'Nenhuma cliente com esse filtro.'}</p>` : null}
+    ${shown.map((c) => html`<button class="card client-row" key=${c.id} onClick=${() => open({ type: 'client', id: c.id })}>
+      <span class="avatar small-av">${initials(c.name)}</span>
+      <span class="col grow left">
+        <span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span>
+        <span class="muted small">${c.visits} visita${c.visits === 1 ? '' : 's'} · ${lastShort(c)}${c.spent ? ' · ' + money(c.spent) : ''}</span>
+      </span>
+    </button>`)}`;
+}
+
+function FiltersSheet({ s, close, open }) {
+  const [cf, setCfLocal] = useState(s.cf);
+  const setK = (k, v) => setCfLocal((x) => ({ ...x, [k]: x[k] === v && k !== 'sort' ? '' : v }));
+  const uniq = (k) => Array.from(new Set(s.profiles.map((c) => c[k]).filter(Boolean))).sort();
+  const n = filterClients(s.profiles, s.badge, s.q, cf).length;
+  const apply = () => { s.setCf(cf); close(); };
+  const Group = ({ title, k, values, labels }) => values.length ? html`<div class="section"><h3>${title}</h3><div class="pills">${values.map((v, i) => html`<${Pill} on=${cf[k] === v} onClick=${() => setK(k, v)}>${labels ? labels[i] : v}</${Pill}>`)}</div></div>` : null;
+  return html`<${Sheet} title="Filtros" onClose=${close} footer=${html`<button class="btn primary" onClick=${apply}>Ver ${n} cliente${n === 1 ? '' : 's'}</button><button class="btn ghost" onClick=${() => setCfLocal(EMPTY_CF)}>Limpar filtros</button>`}>
+    <${Group} title="Ordenar por" k="sort" values=${Object.keys(SORTS)} labels=${Object.values(SORTS)} />
+    <${Group} title="Aniversário" k="bday" values=${['mes', 'semana']} labels=${[BDF.mes, BDF.semana]} />
+    <${Group} title="Serviço favorito" k="fav" values=${uniq('fav')} />
+    <${Group} title="Forma de pagamento" k="method" values=${uniq('method')} />
+    <${Group} title="Como conheceu" k="origin" values=${uniq('origin')} />
+  </${Sheet}>`;
+}
+
+function ClientSheet({ data, profiles, s, open, close }) {
+  const c = profiles.find((x) => x.id === s.id);
+  if (!c) return null;
+  const [label, text, title] = clientMessage(c);
+  const overdue = c.overdue || c.badge === 'Sumida';
+  return html`<${Sheet} title=${c.name} onClose=${close}>
+    <div class="row gap6 wrap"><${Badge} name=${c.badge} />${c.phone ? html`<span class="muted small">${c.phone}</span>` : null}${c.handle ? html`<span class="muted small">${c.handle}</span>` : null}</div>
+    <div class="rhythm" style=${{ background: overdue ? '#FDF0DC' : '#E3F4EA', color: overdue ? '#8A5300' : '#0F6B3A' }}>${rhythmLine(c)}</div>
+    <div class="row gap wrap">
+      <button class="btn small green-solid" onClick=${() => open({ type: 'msg', title, to: c.name, phone: c.phone, text })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
+      <button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'c:' + c.id })}>Agendar</button>
+      <button class="btn small ghost" onClick=${() => open({ type: 'clientForm', id: c.id })}>Editar</button>
+    </div>
+    <div class="section"><h3>Perfil automático</h3>
+      <dl class="facts">
+        <dt>Serviço favorito</dt><dd>${c.fav || 'a definir'}</dd>
+        <dt>Costuma voltar</dt><dd>${c.every ? 'a cada ' + c.every + ' dias' : 'ainda sem ritmo'}</dd>
+        <dt>Próxima volta prevista</dt><dd>${c.due ? ddmm(c.due) : '—'}</dd>
+        <dt>Forma de pagamento</dt><dd>${c.method || '—'}</dd>
+        <dt>Visitas</dt><dd>${c.visits}</dd>
+        <dt>Total gasto</dt><dd>${money(c.spent)}</dd>
+      </dl>
+    </div>
+    <div class="section"><h3>Preenchido por você</h3>
+      <dl class="facts">
+        <dt>Aniversário</dt><dd>${c.bday || 'não informado'}</dd>
+        <dt>Como conheceu</dt><dd>${c.origin || '—'}</dd>
+        <dt>Indicou</dt><dd>${c.refs ? c.refs + (c.refs > 1 ? ' clientes' : ' cliente') : 'ninguém ainda'}</dd>
+        <dt>Preferências</dt><dd>${c.pref || '—'}</dd>
+        <dt>Observações</dt><dd>${c.notes || '—'}</dd>
+      </dl>
+    </div>
+    <div class="section"><h3>Histórico</h3>
+      ${c.history.length === 0 ? html`<p class="muted small">Nenhum atendimento pago ainda.</p>` : c.history.map((h) => html`<div class="line"><span class="muted small w48">${ddmm(h.date)}</span><span class="grow small">${h.service}</span><strong class="small">${h.before ? '' : money(h.price)}</strong></div>`)}
+    </div>
+  </${Sheet}>`;
+}
+
+function ClientForm({ data, s, close, update, toast, open }) {
+  const c = s.id ? data.clients.find((x) => x.id === s.id) : null;
+  const [f, setF] = useState(() => c ? { refs: 0, ...c } : { name: '', phone: '', handle: '', origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, lastVisit: '' });
+  const [ask, setAsk] = useState(false);
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const hasAppts = c && data.appts.some((a) => a.clientId === c.id);
+  const save = (e) => {
+    e.preventDefault();
+    if (!f.name.trim()) return;
+    const v = { ...f, name: f.name.trim(), refs: Number(f.refs) || 0, handle: f.handle.trim() ? '@' + f.handle.trim().replace(/^@/, '') : '' };
+    let id = c && c.id;
+    update((n) => {
+      if (c) { const i = n.clients.findIndex((x) => x.id === c.id); n.clients[i] = { ...n.clients[i], ...v }; }
+      else { id = uid(); n.clients.push({ ...v, id, createdAt: today() }); }
+    });
+    toast(c ? 'Ficha atualizada.' : first(v.name) + ' foi cadastrada.');
+    open({ type: 'client', id });
+  };
+  return html`<${Sheet} title=${c ? 'Editar cliente' : 'Nova cliente'} onClose=${close}>
+    <form class="stack" onSubmit=${save}>
+      <${Field} label="Nome"><input required value=${f.name} onInput=${(e) => set({ name: e.target.value })} autocapitalize="words" /></${Field}>
+      <div class="grid2">
+        <${Field} label="WhatsApp"><input type="tel" inputmode="tel" placeholder="(11) 90000-0000" value=${f.phone} onInput=${(e) => set({ phone: maskPhone(e.target.value) })} /></${Field}>
+        <${Field} label="Aniversário"><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
+      </div>
+      <div class="section"><h3>Como conheceu</h3><div class="pills">${ORIGINS.map((o) => html`<${Pill} on=${f.origin === o} onClick=${() => set({ origin: o })}>${o}</${Pill}>`)}</div></div>
+      <${Field} label="Preferências"><textarea rows="2" value=${f.pref} onInput=${(e) => set({ pref: e.target.value })} placeholder="Ex.: tons nude, unha curta quadrada" /></${Field}>
+      <${Field} label="Observações" hint="Alergias e cuidados ficam aqui."><textarea rows="2" value=${f.notes} onInput=${(e) => set({ notes: e.target.value })} /></${Field}>
+      <div class="grid2">
+        <${Field} label="Instagram"><input autocapitalize="none" placeholder="@usuario" value=${f.handle} onInput=${(e) => set({ handle: e.target.value })} /></${Field}>
+        <${Field} label="Quantas clientes indicou"><input type="number" inputmode="numeric" min="0" value=${f.refs} onInput=${(e) => set({ refs: e.target.value })} /></${Field}>
+      </div>
+      <${Field} label="Última vez que veio (antes do app)" hint="Opcional. Ajuda o app a saber quando chamar de novo."><input type="date" max=${today()} value=${f.lastVisit || ''} onInput=${(e) => set({ lastVisit: e.target.value })} /></${Field}>
+      <button class="btn primary">Salvar</button>
+      ${c ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir cliente</button>` : html`<div class="card tint"><strong>Excluir ${c.name}?</strong>${hasAppts ? html`<span class="small">Os atendimentos dela continuam no caixa e na agenda.</span>` : null}<div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.clients = n.clients.filter((x) => x.id !== c.id); n.appts.forEach((a) => { if (a.clientId === c.id) { a.name = c.name; a.clientId = null; } }); }); toast('Cliente excluída.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
+    </form>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// CAIXA
+// =====================================================================
+function Caixa(ctx) {
+  const { data, open } = ctx;
+  const [tab, setTab] = useState('resumo');
+  const [month, setMonth] = useState(today().slice(0, 7));
+  const [y, m] = month.split('-').map(Number);
+  const shift = (k) => { const dt = new Date(y, m - 1 + k, 1); setMonth(dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')); };
+  const paid = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+  const total = paid.reduce((t, a) => t + (a.price || 0), 0);
+  const gastos = data.purchases.filter((p) => p.date.slice(0, 7) === month).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
+  const T = today();
+  const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
+  const toReceive = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).reduce((t, a) => t + (a.price || 0), 0);
+
+  return html`
+    <div class="row gap6">
+      <button class="icon-btn boxed" aria-label="Mês anterior" onClick=${() => shift(-1)}><${Icon} d=${P.left} /></button>
+      <strong class="grow center-t cap">${MONTHS[m - 1]} ${y}</strong>
+      <button class="icon-btn boxed" aria-label="Próximo mês" onClick=${() => shift(1)}><${Icon} d=${P.right} /></button>
+    </div>
+    <div class="seg" role="tablist">${[['resumo', 'Recebido'], ['analise', 'Análise'], ['gastos', 'Gastos']].map(([id, label]) => html`<button role="tab" aria-selected=${tab === id ? 'true' : 'false'} class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)}>${label}</button>`)}</div>
+
+    ${tab === 'resumo' ? html`
+      <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:#D9CFD4">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
+      <div class="grid2">
+        <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
+        <div class="card stat"><span class="muted small">A receber esta semana</span><strong>${money(toReceive)}</strong></div>
+      </div>
+      <section class="card">
+        <h2>Pagamentos</h2>
+        ${paid.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
+        ${paid.map((a) => html`<button class="line plain" onClick=${() => open({ type: 'appt', id: a.id })}>
+          <span class="muted small w48">${ddmm(a.day)}</span>
+          <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')} · ${(a.pays || []).map((p) => p.method).join(' + ')}</span></span>
+          <strong class="small">${money(a.price)}</strong>
+        </button>`)}
+      </section>` : null}
+
+    ${tab === 'analise' ? html`<${Analise} data=${data} paid=${paid} total=${total} gTotal=${gTotal} />` : null}
+
+    ${tab === 'gastos' ? html`
+      <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Gastos em ${MONTHS[m - 1]}</span><strong class="big">${money(gTotal)}</strong><span class="small" style="color:#D9CFD4">Lucro do mês: ${money(total - gTotal)}</span></div></section>
+      <button class="btn primary" onClick=${() => open({ type: 'gasto' })}><${Icon} d=${P.plus} /> Lançar gasto</button>
+      <p class="muted small">Em breve: ler o QR code da nota fiscal para preencher sozinho.</p>
+      ${gastos.length === 0 ? html`<p class="empty">Nenhum gasto neste mês.</p>` : null}
+      ${gastos.map((p) => html`<button class="card line plain" key=${p.id} onClick=${() => open({ type: 'gasto', id: p.id })}>
+        <span class="muted small w48">${ddmm(p.date)}</span>
+        <span class="grow col left"><strong class="small">${p.desc || p.cat}</strong><span class="muted tiny">${[p.cat, p.store, p.method].filter(Boolean).join(' · ')}</span></span>
+        <strong class="small">${money(num(p.amount))}</strong>
+      </button>`)}` : null}`;
+}
+
+function Bars({ title, rows, fmt, limit }) {
+  const [openAll, setOpen] = useState(false);
+  const max = Math.max(1, ...rows.map((r) => r.sum));
+  const view = openAll || !limit ? rows : rows.slice(0, limit);
+  return html`<section class="card">
+    <h2>${title}</h2>
+    ${rows.length === 0 ? html`<p class="muted small">Sem dados ainda.</p>` : null}
+    ${view.map((r) => html`<div class="bar">
+      <div class="row between"><span class="small">${r.label}</span><span class="muted small">${fmt(r)}</span></div>
+      <div class="track"><div class="fill" style=${{ width: Math.round((r.sum / max) * 100) + '%' }} /></div>
+    </div>`)}
+    ${limit && rows.length > limit ? html`<button class="link small self-start" onClick=${() => setOpen(!openAll)}>${openAll ? 'Mostrar menos' : 'Ver todos (' + rows.length + ')'}</button>` : null}
+  </section>`;
+}
+
+function Analise({ data, paid, total, gTotal }) {
+  const group = (rows) => { const m = {}; rows.forEach(([k, v]) => { m[k] = m[k] || { label: k, count: 0, sum: 0 }; m[k].count += 1; m[k].sum += v; }); return Object.values(m).sort((a, b) => b.sum - a.sum); };
+  const svc = group(paid.flatMap((a) => (a.items && a.items.length ? a.items.map((i) => [i.service, i.price]) : [[(a.services || []).join(' + '), a.price]])));
+  const pay = group(paid.flatMap((a) => (a.pays || []).map((p) => [p.method, p.amount])));
+  const cli = group(paid.map((a) => [apptName(data, a), a.price]));
+  const origins = {};
+  data.leads.forEach((l) => { const o = origins[l.origin] = origins[l.origin] || { label: l.origin, count: 0, sum: 0, won: 0 }; o.count += 1; o.sum += 1; if (l.stage === 2) o.won += 1; });
+  const oRows = Object.values(origins).sort((a, b) => b.count - a.count);
+  return html`
+    <div class="grid3">
+      <div class="card stat"><span class="muted tiny">Atendimentos</span><strong>${paid.length}</strong></div>
+      <div class="card stat"><span class="muted tiny">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
+      <div class="card stat"><span class="muted tiny">Lucro</span><strong>${money(total - gTotal)}</strong></div>
+    </div>
+    ${svc[0] ? html`<p class="card tint small">${svc[0].label} é o que mais rende neste mês.</p>` : null}
+    <${Bars} title="Por serviço" rows=${svc} limit=${3} fmt=${(r) => r.count + 'x · ' + money(r.sum)} />
+    <${Bars} title="Por forma de pagamento" rows=${pay} fmt=${(r) => Math.round((r.sum / (total || 1)) * 100) + '% · ' + money(r.sum)} />
+    <${Bars} title="Clientes que mais gastaram" rows=${cli} limit=${3} fmt=${(r) => r.count + ' visita' + (r.count > 1 ? 's' : '') + ' · ' + money(r.sum)} />
+    <${Bars} title="De onde vêm os leads (todos)" rows=${oRows} fmt=${(r) => r.count + ' contato' + (r.count > 1 ? 's' : '') + ' · ' + (r.won === 1 ? '1 virou cliente' : r.won + ' viraram clientes')} />`;
+}
+
+function GastoForm({ data, s, close, update, toast }) {
+  const g = s.id ? data.purchases.find((x) => x.id === s.id) : null;
+  const [f, setF] = useState(() => g ? { ...g, amount: fmt2(num(g.amount)) } : { desc: '', amount: '', date: today(), cat: 'Material', store: '', method: 'Pix' });
+  const [ask, setAsk] = useState(false);
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const save = (e) => {
+    e.preventDefault();
+    if (!num(f.amount)) return;
+    const v = { ...f, amount: num(f.amount), desc: f.desc.trim(), store: f.store.trim() };
+    update((n) => {
+      if (g) { const i = n.purchases.findIndex((x) => x.id === g.id); n.purchases[i] = { ...n.purchases[i], ...v }; }
+      else n.purchases.push({ ...v, id: uid() });
+    });
+    toast(g ? 'Gasto atualizado.' : 'Gasto de ' + money(v.amount) + ' lançado.');
+    close();
+  };
+  return html`<${Sheet} title=${g ? 'Editar gasto' : 'Lançar gasto'} onClose=${close}>
+    <form class="stack" onSubmit=${save}>
+      <div class="grid2">
+        <${Field} label="Valor"><div class="money-in wide"><span>R$</span><input required inputmode="decimal" value=${f.amount} onInput=${(e) => set({ amount: e.target.value })} placeholder="0,00" /></div></${Field}>
+        <${Field} label="Data"><input type="date" value=${f.date} onInput=${(e) => set({ date: e.target.value || today() })} /></${Field}>
+      </div>
+      <${Field} label="O que comprou"><input value=${f.desc} onInput=${(e) => set({ desc: e.target.value })} placeholder="Ex.: esmaltes e lixas" /></${Field}>
+      <div class="section"><h3>Tipo</h3><div class="pills">${GASTO_CATS.map((c) => html`<${Pill} on=${f.cat === c} onClick=${() => set({ cat: c })}>${c}</${Pill}>`)}</div></div>
+      <${Field} label="Loja" hint="Opcional"><input value=${f.store} onInput=${(e) => set({ store: e.target.value })} /></${Field}>
+      <div class="section"><h3>Pagou com</h3><div class="pills">${METHODS.map((m) => html`<${Pill} on=${f.method === m} onClick=${() => set({ method: m })}>${m}</${Pill}>`)}</div></div>
+      <button class="btn primary" disabled=${!num(f.amount)}>Salvar</button>
+      ${g ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir gasto</button>` : html`<div class="card tint"><strong>Excluir este gasto?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.purchases = n.purchases.filter((x) => x.id !== g.id); }); toast('Gasto excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
+    </form>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// SERVIÇOS
+// =====================================================================
+function Servicos({ data, update, open }) {
+  useEffect(() => { if (!data.settings.servicesChecked) update((n) => { n.settings.servicesChecked = true; }); }, []);
+  return html`
+    <p class="muted small">A agenda usa a duração para mostrar só horários livres, e o caixa usa o preço. Toque num serviço para mudar.</p>
+    <section class="card">
+      ${data.services.length === 0 ? html`<p class="muted small">Nenhum serviço cadastrado.</p>` : null}
+      ${data.services.map((x) => html`<button class="line plain" key=${x.id} onClick=${() => open({ type: 'svc', id: x.id })}>
+        <span class="grow col left"><strong>${x.name}</strong><span class="muted small">${x.dur} min</span></span>
+        <strong>${money(x.price)}</strong>
+      </button>`)}
+    </section>
+    <button class="btn primary" onClick=${() => open({ type: 'svc' })}><${Icon} d=${P.plus} /> Novo serviço</button>`;
+}
+
+function ServiceForm({ data, s, close, update, toast }) {
+  const x = s.id ? data.services.find((v) => v.id === s.id) : null;
+  const [f, setF] = useState(() => x ? { name: x.name, price: fmt2(x.price), dur: String(x.dur) } : { name: '', price: '', dur: '60' });
+  const set = (p) => setF((v) => ({ ...v, ...p }));
+  const save = (e) => {
+    e.preventDefault();
+    const v = { name: f.name.trim() || 'Serviço sem nome', price: num(f.price), dur: Math.max(15, parseInt(f.dur, 10) || 60) };
+    update((n) => {
+      if (x) {
+        const i = n.services.findIndex((y) => y.id === x.id);
+        if (x.name !== v.name) n.appts.forEach((a) => { if (!a.paid) a.services = (a.services || []).map((sv) => (sv === x.name ? v.name : sv)); });
+        n.services[i] = { ...n.services[i], ...v };
+      } else n.services.push({ id: uid(), ...v });
+    });
+    toast('Serviço salvo.');
+    close();
+  };
+  return html`<${Sheet} title=${x ? 'Editar serviço' : 'Novo serviço'} onClose=${close}>
+    <form class="stack" onSubmit=${save}>
+      <${Field} label="Nome"><input value=${f.name} onInput=${(e) => set({ name: e.target.value })} /></${Field}>
+      <div class="grid2">
+        <${Field} label="Preço"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${f.price} onInput=${(e) => set({ price: e.target.value })} placeholder="0,00" /></div></${Field}>
+        <${Field} label="Duração (min)"><input type="number" inputmode="numeric" min="15" step="15" value=${f.dur} onInput=${(e) => set({ dur: e.target.value })} /></${Field}>
+      </div>
+      <button class="btn primary">Salvar</button>
+      ${x ? html`<button type="button" class="btn danger-ghost" onClick=${() => { update((n) => { n.services = n.services.filter((y) => y.id !== x.id); }); toast('Serviço excluído.'); close(); }}>Excluir serviço</button>` : null}
+    </form>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// MINHA CONTA
+// =====================================================================
+function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
+  const dep = data.settings.deposit;
+  return html`<${Sheet} title="Minha conta" onClose=${close}>
+    <${Field} label="Seu nome"><input value=${data.profile.name} onInput=${(e) => update((n) => { n.profile.name = e.target.value; })} /></${Field}>
+    ${S.CLOUD ? html`<p class="muted small">Entrou como ${user.email}. ${sync === 'offline' ? 'Sem internet agora: os dados sobem quando a conexão voltar.' : sync === 'saving' ? 'Salvando…' : 'Tudo salvo na nuvem.'}</p>` : html`<p class="notice small">Modo de teste: os dados ficam só neste aparelho.</p>`}
+    <div class="section">
+      <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
+      ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${fmt2(num(dep.value))} onChange=${(e) => update((n) => { n.settings.deposit.value = num(e.target.value); })} /></div></${Field}>` : null}
+    </div>
+    <div class="section"><h3>Horário de atendimento</h3>
+      <div class="grid2">
+        <${Field} label="Começa"><input type="time" step="1800" value=${data.settings.start} onChange=${(e) => update((n) => { n.settings.start = e.target.value || '08:00'; })} /></${Field}>
+        <${Field} label="Termina"><input type="time" step="1800" value=${data.settings.end} onChange=${(e) => update((n) => { n.settings.end = e.target.value || '19:00'; })} /></${Field}>
+      </div>
+    </div>
+    <div class="stack">
+      <button class="btn ghost" onClick=${() => go('servicos')}>Serviços e preços</button>
+      ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
+      ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
+    </div>
+  </${Sheet}>`;
+}
+
+function InstallSheet({ close }) {
+  return html`<${Sheet} title="Instalar no iPhone" onClose=${close}>
+    ${isIOS() ? null : html`<p class="muted small">No Android: abra o menu do Chrome (três pontinhos) e toque em "Instalar app" ou "Adicionar à tela inicial".</p>`}
+    <ol class="steps">
+      <li>Abra este endereço no <strong>Safari</strong>.</li>
+      <li>Toque no botão <strong>Compartilhar</strong> <span class="inline-ic"><${Icon} d=${P.share} size=${16} /></span> na barra de baixo.</li>
+      <li>Role e toque em <strong>Adicionar à Tela de Início</strong>.</li>
+      <li>Toque em <strong>Adicionar</strong>. O ícone aparece junto com os outros apps.</li>
+    </ol>
+    <p class="muted small">Depois disso, abra sempre pelo ícone. Os dados ficam salvos na sua conta.</p>
+  </${Sheet}>`;
+}
+
+render(html`<${Root} />`, document.getElementById('app'));
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
