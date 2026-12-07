@@ -6,6 +6,7 @@ import {
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes,
   clientProfiles, rhythmLine, lastShort, clientMessage
 } from './lib.js';
+import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 
 const ACCENT = '#A3285F';
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -233,7 +234,7 @@ function SheetRouter({ sheet, ctx }) {
   const M = {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
-    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet
+    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -676,9 +677,12 @@ function Leads(ctx) {
     <section class="card funnel">
       ${STAGES.map((st, i) => html`<div class="col center-x"><strong class="big" style=${{ color: st.fg }}>${counts[i]}</strong><span class="small">${st.label}</span></div>`)}
     </section>
-    <button class="btn primary" onClick=${() => open({ type: 'leadForm' })}><${Icon} d=${P.plus} /> Novo lead</button>
+    <div class="grid2">
+      <button class="btn primary" onClick=${() => open({ type: 'leadForm' })}><${Icon} d=${P.plus} /> Novo lead</button>
+      <button class="btn outline-green" onClick=${() => open({ type: 'importWa' })}><${Icon} d=${P.wa} /> Importar</button>
+    </div>
     <div class="pills scroll-x">${FIL.map(([id, label]) => html`<${Pill} on=${filter === id} onClick=${() => setFilter(id)}>${label}</${Pill}>`)}</div>
-    ${list.length === 0 ? html`<p class="empty">${data.leads.length === 0 ? 'Nenhum lead ainda. Quando alguém perguntar preço ou horário, toque em "Novo lead" para não esquecer de responder.' : 'Nenhum lead neste filtro.'}</p>` : null}
+    ${list.length === 0 ? html`<p class="empty">${data.leads.length === 0 ? 'Nenhum lead ainda. Toque em "Importar" para trazer de uma vez as conversas do WhatsApp, ou em "Novo lead" para cadastrar uma pessoa.' : 'Nenhum lead neste filtro.'}</p>` : null}
     ${list.map((l) => {
       const st = STAGES[l.stage];
       const ig = l.origin === 'Instagram' && l.handle && !l.phone;
@@ -1072,6 +1076,137 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
     </div>
+  </${Sheet}>`;
+}
+
+// =====================================================================
+// IMPORTAR DO WHATSAPP
+// =====================================================================
+function ImportSheet({ data, close, update, toast, go }) {
+  const [step, setStep] = useState('pick');
+  const [read, setRead] = useState(null);
+  const [owner, setOwner] = useState('');
+  const [cands, setCands] = useState([]);
+  const [q, setQ] = useState('');
+  const [result, setResult] = useState(null);
+  const [howTo, setHowTo] = useState(true);
+
+  const pick = async (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    if (!files.length) return;
+    setStep('busy');
+    const r = await readFiles(files);
+    const o = guessOwner(r.chats, data.settings.waOwner || '');
+    setRead(r); setOwner(o); setCands(buildCandidates(r, data, o)); setStep('review');
+  };
+  const changeOwner = (o) => { setOwner(o); setCands(buildCandidates(read, data, o)); };
+  const patch = (id, p) => setCands((cs) => cs.map((c) => (c.id === id ? { ...c, ...p } : c)));
+
+  const doImport = () => {
+    const batch = uid();
+    let res = null;
+    const touched = cands.filter((c) => c.on && c.exists === 'lead').map((c) => c.existingId);
+    const before = structuredClone(data.leads.filter((l) => touched.includes(l.id)));
+    update((n) => { res = applyImport(n, cands, batch); if (owner) n.settings.waOwner = owner; });
+    setResult({ ...res, batch, before });
+    setStep('done');
+  };
+  const undo = () => {
+    update((n) => {
+      n.leads = n.leads.filter((l) => l.imported !== result.batch);
+      result.before.forEach((b) => { const i = n.leads.findIndex((l) => l.id === b.id); if (i >= 0) n.leads[i] = b; });
+    });
+    toast('Importação desfeita.');
+    close();
+  };
+
+  if (step === 'busy') return html`<${Sheet} title="Importar do WhatsApp" onClose=${close}><p class="center-t muted">Lendo as conversas…</p></${Sheet}>`;
+
+  if (step === 'done') {
+    const { created, updated } = result;
+    return html`<${Sheet} title="Pronto!" onClose=${close}>
+      <p>${created === 0 && updated === 0 ? 'Nenhum lead novo.' : html`${created ? html`<strong>${created} ${created === 1 ? 'lead novo' : 'leads novos'}</strong>` : null}${created && updated ? ' e ' : ''}${updated ? html`<strong>${updated} ${updated === 1 ? 'lead atualizado' : 'leads atualizados'}</strong>` : null}.`}</p>
+      <p class="muted small">Quem mandou a última mensagem e ficou sem resposta aparece em "Leads para retornar hoje" no Início.</p>
+      <button class="btn primary" onClick=${() => go('leads')}>Ver leads</button>
+      ${created || updated ? html`<button class="btn ghost" onClick=${undo}>Desfazer importação</button>` : null}
+    </${Sheet}>`;
+  }
+
+  const input = html`<label class="btn primary file-pick">
+    <input type="file" multiple class="file-in" onChange=${pick} />
+    <${Icon} d=${P.plus} /> ${step === 'review' ? 'Escolher outros arquivos' : 'Escolher arquivos'}
+  </label>`;
+
+  if (step === 'pick') {
+    return html`<${Sheet} title="Importar do WhatsApp" onClose=${close}>
+      <p>Traga as conversas do WhatsApp e o app cria os leads sozinho, com nome, telefone, o serviço que a pessoa pediu e a data do contato.</p>
+      <button class="link self-start" onClick=${() => setHowTo(!howTo)}>${howTo ? 'Esconder o passo a passo' : 'Como exportar no iPhone'}</button>
+      ${howTo ? html`<div class="card"><h3>1. No WhatsApp, para cada conversa</h3>
+        <ol class="steps">
+          <li>Abra a conversa e toque no <strong>nome da pessoa</strong> lá em cima.</li>
+          <li>Role até o fim e toque em <strong>Exportar conversa</strong>.</li>
+          <li>Escolha <strong>Sem mídia</strong> (fica mais leve).</li>
+          <li>Toque em <strong>Salvar em Arquivos</strong> e use sempre a mesma pasta, por exemplo "Leads".</li>
+        </ol>
+        <h3>2. Aqui no app</h3>
+        <ol class="steps"><li>Toque em <strong>Escolher arquivos</strong>, depois em <strong>Escolher Arquivo</strong>, abra a pasta e toque em <strong>Selecionar</strong> para marcar várias de uma vez.</li></ol>
+        <p class="muted small">Também dá para escolher um arquivo de contatos (.vcf), por exemplo exportado do app Contatos. O app usa ele para achar o telefone de quem está salvo na agenda.</p>
+      </div>` : null}
+      ${input}
+      <p class="muted small">As conversas são lidas só no seu celular. O app guarda apenas o nome, o telefone, o interesse e um trecho da última mensagem.</p>
+    </${Sheet}>`;
+  }
+
+  // revisão
+  const senders = read ? [...new Set(read.chats.flatMap((c) => c.msgs.map((m) => m.from)))] : [];
+  const fresh = cands.filter((c) => !c.skip && !c.exists && !c.fromVcf);
+  const known = cands.filter((c) => c.exists === 'lead');
+  const clients = cands.filter((c) => c.exists === 'client');
+  const groups = cands.filter((c) => c.skip);
+  const nq = norm(q.trim());
+  const vcf = cands.filter((c) => c.fromVcf && !c.exists);
+  const vcfShown = vcf.filter((c) => !nq || norm(c.name).includes(nq) || (c.phone || '').replace(/\D/g, '').includes(nq.replace(/\D/g, '') || '#'));
+  const nOn = cands.filter((c) => c.on && !c.skip && c.exists !== 'client').length;
+
+  const Row = (c) => html`<div class="imp-row" key=${c.id}>
+    <button type="button" class=${'check' + (c.on ? ' on' : '')} role="checkbox" aria-checked=${c.on ? 'true' : 'false'} aria-label=${'Importar ' + c.name} onClick=${() => patch(c.id, { on: !c.on })}>${c.on ? '✓' : ''}</button>
+    <div class="col grow">
+      <strong>${c.name}</strong>
+      <span class="muted small">${[c.phone || 'sem telefone', c.lastDay ? 'conversou em ' + ddmm(c.lastDay) : ''].filter(Boolean).join(' · ')}</span>
+      ${c.snippet ? html`<span class="small imp-snip">"${c.snippet}"</span>` : null}
+      ${c.waiting ? html`<span class="small amber">Mandou a última mensagem</span>` : null}
+      ${c.exists === 'lead' && norm(c.existingName) !== norm(c.name) ? html`<span class="muted small">Já está nos leads como ${c.existingName}</span>` : null}
+      ${!c.fromVcf || c.on ? html`<select class="imp-sel" aria-label="Interesse" value=${c.interest} onChange=${(e) => patch(c.id, { interest: e.target.value })}>
+        <option value="">Interesse a definir</option>
+        ${data.services.map((x) => html`<option value=${x.name}>${x.name}</option>`)}
+      </select>` : null}
+    </div>
+  </div>`;
+
+  return html`<${Sheet} title="Conferir antes de importar" onClose=${close}
+    footer=${html`<button class="btn primary" disabled=${nOn === 0} onClick=${doImport}>${nOn === 0 ? 'Nada marcado' : 'Importar ' + nOn + (nOn === 1 ? ' lead' : ' leads')}</button>`}>
+    ${read.errors.length ? html`<div class="card tint">${read.errors.map((e) => html`<span class="small">${e}</span>`)}</div>` : null}
+    ${read.chats.length ? html`<p class="small muted">${read.chats.length} ${read.chats.length === 1 ? 'conversa lida' : 'conversas lidas'}${read.contacts.length ? ' e ' + read.contacts.length + ' contatos' : ''}. O que estiver marcado vira lead.</p>` : null}
+    ${read.chats.length && senders.length > 1 ? html`<${Field} label="Qual desses nomes é você no WhatsApp?" hint=${owner ? 'O app descobriu sozinho. Troque só se estiver errado.' : 'Escolha para o app separar as suas mensagens das clientes.'}>
+      <select class="imp-sel" value=${owner} onChange=${(e) => changeOwner(e.target.value)}>
+        <option value="">Escolha…</option>
+        ${senders.map((n) => html`<option value=${n}>${n}</option>`)}
+      </select>
+    </${Field}>` : null}
+    ${fresh.length ? html`<div class="section"><h3>Novos leads (${fresh.length})</h3>${fresh.map(Row)}</div>` : null}
+    ${known.length ? html`<div class="section"><h3>Já estão nos leads (${known.length})</h3><p class="muted small">Não duplica: só completa telefone, interesse e a última mensagem.</p>${known.map(Row)}</div>` : null}
+    ${vcf.length ? html`<div class="section">
+      <div class="row between baseline"><h3>Contatos do arquivo (${vcf.length})</h3>
+        <button class="link" onClick=${() => { const ids = new Set(vcfShown.map((c) => c.id)); const all = vcfShown.every((c) => c.on); setCands((cs) => cs.map((c) => (ids.has(c.id) ? { ...c, on: !all } : c))); }}>${vcfShown.length && vcfShown.every((c) => c.on) ? 'Desmarcar' : 'Marcar'} ${nq ? 'esses' : 'todos'}</button></div>
+      <p class="muted small">Contatos da agenda podem ser amigas e família, por isso vêm desmarcados. Marque só quem é lead.</p>
+      ${vcf.length > 8 ? html`<div class="search"><${Icon} d=${P.search} size=${16} /><input type="search" placeholder="Buscar contato" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>` : null}
+      ${vcfShown.slice(0, 300).map(Row)}
+    </div>` : null}
+    ${clients.length ? html`<p class="muted small">${clients.length === 1 ? clients[0].name + ' já é cliente e' : clients.length + ' pessoas já são clientes e'} não ${clients.length === 1 ? 'entra' : 'entram'} como lead.</p>` : null}
+    ${groups.length ? html`<p class="muted small">${groups.length === 1 ? '1 conversa de grupo foi ignorada' : groups.length + ' conversas de grupo foram ignoradas'}.</p>` : null}
+    ${!fresh.length && !known.length && !vcf.length ? html`<p class="empty">Não achei ninguém novo nesses arquivos.</p>` : null}
+    ${input}
   </${Sheet}>`;
 }
 
