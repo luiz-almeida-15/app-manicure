@@ -103,6 +103,18 @@ export function freeTimes(data, day, len, ignoreId) {
   return out;
 }
 
+// Aviso para horário digitado à mão (não bloqueia, só avisa)
+export function timeWarning(data, day, time, len, ignoreId) {
+  if (!/^\d\d:\d\d$/.test(time || '')) return '';
+  const m = toMin(time);
+  const hit = data.appts.find((a) => a.day === day && a.id !== ignoreId && m < toMin(a.time) + (a.dur || 30) && m + len > toMin(a.time));
+  if (hit) return 'Bate com ' + apptName(data, hit).split(' ')[0] + ' às ' + hit.time + '.';
+  const start = data.settings.start || '08:00', end = data.settings.end || '19:00';
+  if (m < toMin(start) || m + len > toMin(end)) return 'Fora do seu horário de atendimento (' + start + ' às ' + end + ').';
+  if (day === today()) { const n = new Date(); if (m < n.getHours() * 60 + n.getMinutes()) return 'Esse horário já passou hoje.'; }
+  return '';
+}
+
 // Perfil automático de cada cliente: visitas, gasto, ritmo, selo
 export function clientProfiles(data) {
   const T = today();
