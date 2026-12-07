@@ -3,7 +3,7 @@ import * as S from './store.js';
 import {
   WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
   uid, pd, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
-  money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes,
+  money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText
 } from './lib.js';
@@ -33,6 +33,21 @@ const P = {
 const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
 
 const Pill = ({ on, onClick, children, small }) => html`<button type="button" class=${'pill' + (on ? ' on' : '') + (small ? ' small' : '')} aria-pressed=${on ? 'true' : 'false'} onClick=${onClick}>${children}</button>`;
+
+// Horários livres + "Outro horário" (digitado à mão, só avisa se bater)
+function TimePick({ data, day, len, ignoreId, times, st, set, empty }) {
+  const manual = st.manual != null;
+  const warn = manual ? timeWarning(data, day, st.manual, len, ignoreId) : '';
+  return html`<div class="pills">
+      ${times.map((t) => html`<${Pill} small on=${!manual && st.time === t} onClick=${() => set({ time: t, manual: null })}>${t}</${Pill}>`)}
+      <${Pill} small on=${manual} onClick=${() => set({ manual: manual ? null : (st.time || '') })}>Outro horário</${Pill}>
+    </div>
+    ${times.length === 0 && !manual ? html`<p class="muted small">${empty}</p>` : null}
+    ${manual ? html`<div class="col">
+      <input type="time" class="time-in" value=${st.manual} onInput=${(e) => set({ manual: e.target.value })} aria-label="Digite o horário" />
+      ${warn ? html`<span class="small amber">${warn} Dá para marcar assim mesmo.</span>` : null}
+    </div>` : null}`;
+}
 const Toggle = ({ on, onClick, label }) => html`<button type="button" class=${'toggle' + (on ? ' on' : '')} role="switch" aria-checked=${on ? 'true' : 'false'} aria-label=${label} onClick=${onClick}><span /></button>`;
 const Badge = ({ name }) => html`<span class="badge" style=${{ background: BADGES[name][0], color: BADGES[name][1] }}>${name}</span>`;
 
@@ -445,7 +460,7 @@ function CalSheet({ data, s, open, close, setDay }) {
 function NewApptSheet(ctx) {
   const { data, s, open, close, update, toast, setDay, go } = ctx;
   const [st, setSt] = useState(() => ({
-    person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', confirm: true,
+    person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', manual: null, confirm: true,
     newName: '', newPhone: '', ...(s.keep || {})
   }));
   const set = (p) => setSt((x) => ({ ...x, ...p }));
@@ -453,7 +468,7 @@ function NewApptSheet(ctx) {
   const dur = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].dur : 0), 0);
   const price = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0);
   const times = freeTimes(data, st.day, dur || 30);
-  const time = times.includes(st.time) ? st.time : '';
+  const time = st.manual != null ? (/^\d\d:\d\d$/.test(st.manual) ? st.manual : '') : times.includes(st.time) ? st.time : '';
   const people = data.clients.map((c) => ({ key: 'c:' + c.id, label: c.name, name: c.name, phone: c.phone }))
     .concat(data.leads.filter((l) => l.stage < 2).map((l) => ({ key: 'l:' + l.id, label: l.name + ' (lead)', name: l.name, phone: l.phone, interest: l.interest })))
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -461,7 +476,7 @@ function NewApptSheet(ctx) {
   const shown = people.filter((p) => (!q || norm(p.label).includes(q)) || p.key === st.person).slice(0, q ? 30 : 12);
   const isNew = st.person === 'new';
   const who = isNew ? (st.newName.trim() ? { name: st.newName.trim(), phone: st.newPhone } : null) : people.find((p) => p.key === st.person);
-  const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? 'Escolha um horário livre.' : '';
+  const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? (st.manual != null ? 'Digite o horário.' : 'Escolha um horário.') : '';
   const T = today();
   const keepBack = { type: 'newAppt', keep: { ...st, time } };
 
@@ -516,7 +531,7 @@ function NewApptSheet(ctx) {
     </div>
     <div class="section">
       <h3>Horários livres</h3>
-      ${times.length === 0 ? html`<p class="muted small">Sem horário livre neste dia para essa duração. Escolha outro dia.</p>` : html`<div class="pills">${times.map((t) => html`<${Pill} small on=${time === t} onClick=${() => set({ time: t })}>${t}</${Pill}>`)}</div>`}
+      <${TimePick} data=${data} day=${st.day} len=${dur || 30} times=${times} st=${st} set=${set} empty="Sem horário livre neste dia para essa duração. Escolha outro dia ou toque em Outro horário." />
     </div>
     <div class="row between section">
       <div class="col"><strong>Mandar confirmação no WhatsApp</strong><span class="muted small">Abre a mensagem pronta para você enviar.</span></div>
@@ -528,12 +543,12 @@ function NewApptSheet(ctx) {
 // ---------- Remarcar ----------
 function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
   const a = data.appts.find((x) => x.id === s.id);
-  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', notify: true, ...(s.keep || {}) });
+  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', manual: null, notify: true, ...(s.keep || {}) });
   if (!a) return null;
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const T = today();
   const times = freeTimes(data, st.day, a.dur || 30, a.id).filter((t) => !(st.day === a.day && t === a.time));
-  const time = times.includes(st.time) ? st.time : '';
+  const time = st.manual != null ? (/^\d\d:\d\d$/.test(st.manual) && !(st.day === a.day && st.manual === a.time) ? st.manual : '') : times.includes(st.time) ? st.time : '';
   const name = apptName(data, a);
   const svc = (a.services || []).join(' + ');
   const save = () => {
@@ -553,7 +568,7 @@ function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
     </div>
     <div class="section">
       <h3>Horários livres</h3>
-      ${times.length === 0 ? html`<p class="muted small">Sem horário livre neste dia.</p>` : html`<div class="pills">${times.map((t) => html`<${Pill} small on=${time === t} onClick=${() => set({ time: t })}>${t}</${Pill}>`)}</div>`}
+      <${TimePick} data=${data} day=${st.day} len=${a.dur || 30} ignoreId=${a.id} times=${times} st=${st} set=${set} empty="Sem horário livre neste dia. Escolha outro dia ou toque em Outro horário." />
     </div>
     <div class="row between section">
       <div class="col"><strong>Avisar no WhatsApp</strong><span class="muted small">Abre a mensagem pronta com o novo horário.</span></div>
