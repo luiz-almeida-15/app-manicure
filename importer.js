@@ -333,7 +333,9 @@ export function applyImport(n, cands, batch) {
   let created = 0, updated = 0;
   for (const c of cands) {
     if (!c.on || c.skip) continue;
-    const ret = c.waiting || !c.lastDay ? T : (addD(c.lastDay, 3) > T ? addD(c.lastDay, 3) : T);
+    // só quem mandou a última mensagem (está esperando resposta) entra em "Retornar hoje"; as outras ficam para daqui a 3 dias
+    const later = addD(T, 3);
+    const ret = c.waiting ? T : !c.lastDay ? later : (addD(c.lastDay, 3) > later ? addD(c.lastDay, 3) : later);
     if (c.exists === 'lead') {
       const l = n.leads.find((x) => x.id === c.existingId);
       if (!l) continue;
