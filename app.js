@@ -37,6 +37,7 @@ const P = {
   clock: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l3 2',
   tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 7.5h.01',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  user: 'M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM4 21c0-4 3.5-6 8-6s8 2 8 6',
   phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2'
 };
 const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
@@ -333,7 +334,7 @@ const showInstallOf = (data) => !isStandalone() && !data.settings.installHidden;
 const menuHot = (data) => showInstallOf(data) || !data.settings.servicesChecked;
 
 function MenuSheet(ctx) {
-  const { data, profiles, open, go, close, user } = ctx;
+  const { data, profiles, open, go, close } = ctx;
   const showInstall = showInstallOf(data);
   const items = [
     ['Novo horário', P.calPlus, () => open({ type: 'newAppt' })],
@@ -343,9 +344,9 @@ function MenuSheet(ctx) {
     ['A receber', P.clock, () => go('fin', 'receber')],
     ['Serviços e preços', P.tag, () => go('servicos'), !data.settings.servicesChecked],
     ['Mensagem p/ clientes', P.wa, () => open({ type: 'group', key: 'gAll', people: profiles.slice().sort((a, b) => a.name.localeCompare(b.name)) })],
-    ['Importar WhatsApp', P.download, () => open({ type: 'importWa' })]
+    ['Importar WhatsApp', P.download, () => open({ type: 'importWa' })],
+    ['Minha conta', P.user, () => open({ type: 'conta' })]
   ];
-  if (showInstall) items.push(['Instalar app', P.phone, () => open({ type: 'install' }), true]);
   return html`<${Sheet} title="Atalhos" onClose=${close}>
     <nav class="quick" aria-label="Atalhos">
       ${items.map(([label, d, fn, dot]) => html`<button class=${'quick-btn' + (dot ? ' hot' : '')} onClick=${fn}>
@@ -353,11 +354,11 @@ function MenuSheet(ctx) {
         <span class="quick-lb">${label}</span>
       </button>`)}
     </nav>
-    <button class="card line plain" onClick=${() => open({ type: 'conta' })}>
-      <span class="avatar small-av" aria-hidden="true">${initials(data.profile.name || user.email || 'Eu')}</span>
-      <div class="grow col left"><strong>Minha conta</strong><span class="muted small">Nome, sinal, horário de atendimento, mensagens</span></div>
+    ${showInstall ? html`<button class="card line plain hot-line" onClick=${() => open({ type: 'install' })}>
+      <span class="quick-ic small"><${Icon} d=${P.phone} size=${20} /><span class="quick-dot" aria-hidden="true" /></span>
+      <div class="grow col left"><strong>Instalar o app na tela de início</strong><span class="muted small">Assim ele abre em tela cheia, igual a um app.</span></div>
       <${Icon} d=${P.right} />
-    </button>
+    </button>` : null}
   </${Sheet}>`;
 }
 
