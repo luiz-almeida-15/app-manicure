@@ -81,6 +81,12 @@ export function emptyData(name) {
   };
 }
 
+// Dia em que o atendimento entra no Recebido: o do atendimento (padrão) ou o do pagamento (Minha conta)
+export function payDay(settings, a) {
+  if ((settings || {}).paidBy === 'pay' && a.paidAt) return iso(new Date(a.paidAt));
+  return a.day;
+}
+
 export function apptName(data, a) {
   if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.name; }
   if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.name; }
