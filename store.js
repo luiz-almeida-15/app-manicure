@@ -1,6 +1,7 @@
 // Login e dados. Fala direto com a API do Supabase (sem biblioteca extra).
 // Sem Supabase configurado, funciona em "modo teste", guardando só no aparelho.
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { mergeData } from './lib.js';
 
 export const CLOUD = !!(SUPABASE_URL && SUPABASE_KEY);
 const SESSION_KEY = 'mani:session';
@@ -106,7 +107,15 @@ export async function setNewPassword(password) {
 
 // Volta do link do e-mail (#access_token=...&type=signup|recovery)
 export async function consumeHashLogin() {
-  if (!CLOUD || !location.hash.includes('access_token=')) return null;
+  if (!CLOUD) return null;
+  // link vencido ou já usado: o Supabase volta com #error=...
+  if (/[#&]error(_code)?=/.test(location.hash)) {
+    const p = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname + location.search);
+    const code = p.get('error_code') || p.get('error') || '';
+    throw new Error(/expired|otp/i.test(code) ? 'O link do e-mail venceu ou já foi usado. Entre com sua senha ou peça outro link.' : 'Não deu para abrir o link do e-mail. Entre com sua senha ou peça outro link.');
+  }
+  if (!location.hash.includes('access_token=')) return null;
   const p = new URLSearchParams(location.hash.slice(1));
   history.replaceState(null, '', location.pathname + location.search);
   const access = p.get('access_token');
@@ -142,6 +151,10 @@ export async function loadRemote(uid) {
   return rows && rows[0] ? rows[0].data : null;
 }
 
+// Dados que chegaram de outro aparelho (já juntados com os deste)
+let remoteListeners = [];
+export function onRemoteData(fn) { remoteListeners.push(fn); return () => { remoteListeners = remoteListeners.filter((x) => x !== fn); }; }
+
 export function isDirty(uid) { return localStorage.getItem(dirtyKey(uid)) === '1'; }
 
 let timer = null;
@@ -166,12 +179,19 @@ export async function flush() {
   const { uid, data } = pending;
   try {
     const t = await token();
+    // junta com o que outro aparelho possa ter salvo antes de gravar por cima
+    const remote = await loadRemote(uid);
+    const merged = remote && remote.savedAt !== data.savedAt ? mergeData(data, remote) : data;
     await call('/rest/v1/user_data?on_conflict=user_id', {
       method: 'POST',
       headers: { ...hdr(t), Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ user_id: uid, data, updated_at: new Date().toISOString() })
+      body: JSON.stringify({ user_id: uid, data: merged, updated_at: new Date().toISOString() })
     });
-    if (pending && pending.data === data) { pending = null; localStorage.removeItem(dirtyKey(uid)); emit('saved'); }
+    if (pending && pending.data === data) {
+      pending = null; localStorage.removeItem(dirtyKey(uid));
+      if (merged !== data) { localStorage.setItem(localKey(uid), JSON.stringify(merged)); remoteListeners.forEach((fn) => fn(merged)); }
+      emit('saved');
+    } else if (merged !== data) remoteListeners.forEach((fn) => fn(merged));
   } catch (e) {
     clearTimeout(timer);
     if (!session) { emit('expired'); return; } // sem login não adianta tentar: os dados ficam marcados e sobem quando ela entrar de novo
@@ -186,5 +206,21 @@ export function retryDirty(uid) {
   if (data) { pending = { uid, data }; flush(); }
 }
 
+// Ao voltar para o app: busca o que outro aparelho salvou
+let lastUid = null;
+export function watchRemote(uid) { lastUid = uid; }
+async function pull() {
+  if (!CLOUD || !lastUid || !session || isDirty(lastUid)) return;
+  try {
+    const remote = await loadRemote(lastUid);
+    const local = loadLocal(lastUid);
+    if (!remote || (local && remote.savedAt === local.savedAt) || isDirty(lastUid)) return;
+    const merged = mergeData(local, remote);
+    localStorage.setItem(localKey(lastUid), JSON.stringify(merged));
+    remoteListeners.forEach((fn) => fn(merged));
+  } catch (e) { /* sem internet: tenta na próxima vez */ }
+}
+
 window.addEventListener('online', () => flush());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });

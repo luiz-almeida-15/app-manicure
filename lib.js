@@ -243,3 +243,57 @@ export function clientMessage(c, settings) {
     : ['Chamar no WhatsApp', 'generic', 'Mensagem'];
   return [pick[0], msgText(settings, pick[1], personVals(c.name, c.fav)), pick[2], pick[1]];
 }
+
+// ---------- vários aparelhos ----------
+// Cada item (cliente, lead, horário, gasto, serviço) guarda quando mudou (u). O que foi apagado fica anotado em del.
+// Assim, quando dois aparelhos salvam, o app junta os dois em vez de um apagar o que o outro fez.
+export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services'];
+const PARTS = ['settings', 'profile'];
+
+export function stampChanges(prev, next, now = Date.now()) {
+  if (!prev) return next;
+  next.del = { ...(next.del || {}) };
+  next.stamps = { ...(next.stamps || {}) };
+  for (const k of COLS) {
+    const before = new Map((prev[k] || []).map((x) => [x.id, JSON.stringify(x)]));
+    const ids = new Set();
+    (next[k] || []).forEach((x) => {
+      ids.add(x.id);
+      if (before.get(x.id) !== JSON.stringify(x)) x.u = now;
+    });
+    before.forEach((_, id) => { if (!ids.has(id)) next.del[id] = now; });
+  }
+  for (const p of PARTS) if (JSON.stringify(prev[p]) !== JSON.stringify(next[p])) next.stamps[p] = now;
+  // anotações de apagados com mais de 120 dias já não servem
+  const old = now - 120 * 86400000;
+  Object.keys(next.del).forEach((id) => { if (next.del[id] < old) delete next.del[id]; });
+  return next;
+}
+
+export function mergeData(local, remote) {
+  if (!remote) return local;
+  if (!local) return remote;
+  const out = { ...local };
+  const del = { ...(remote.del || {}) };
+  Object.entries(local.del || {}).forEach(([id, t]) => { if (!(del[id] >= t)) del[id] = t; });
+  out.del = del;
+  for (const k of COLS) {
+    const rem = new Map((remote[k] || []).map((x) => [x.id, x]));
+    const list = [];
+    const seen = new Set();
+    (local[k] || []).forEach((x) => {
+      const r = rem.get(x.id);
+      const pick = r && (r.u || 0) > (x.u || 0) ? r : x;
+      seen.add(x.id);
+      if (!(del[x.id] >= (pick.u || 0))) list.push(pick);
+    });
+    (remote[k] || []).forEach((x) => { if (!seen.has(x.id) && !(del[x.id] >= (x.u || 0))) list.push(x); });
+    out[k] = list;
+  }
+  out.stamps = { ...(local.stamps || {}) };
+  for (const p of PARTS) {
+    const lt = (local.stamps || {})[p] || 0, rt = (remote.stamps || {})[p] || 0;
+    if (rt > lt) { out[p] = remote[p]; out.stamps[p] = rt; }
+  }
+  return out;
+}

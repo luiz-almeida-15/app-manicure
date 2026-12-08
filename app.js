@@ -5,7 +5,7 @@ import {
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
-  msgTpl, fillMsg, msgText, apptVals, personVals, confirmText
+  msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 
@@ -178,7 +178,7 @@ function Root() {
       try {
         const t = await S.consumeHashLogin();
         if (t === 'recovery') { setPhase('recovery'); return; }
-      } catch (e) { setNotice('O link do e-mail expirou. Entre com sua senha ou peça outro link.'); }
+      } catch (e) { setNotice(e.message && /link/.test(e.message) ? e.message : 'O link do e-mail expirou. Entre com sua senha ou peça outro link.'); }
       const u = S.currentUser();
       if (u) start(u); else setPhase('login');
     })();
@@ -201,11 +201,21 @@ function Main({ user, data, setData, onSignOut }) {
   const mainRef = useRef(null);
 
   useEffect(() => S.onSyncStatus(setSync), []);
+  // o que veio de outro aparelho entra na tela (juntado com o que está aberto aqui)
+  useEffect(() => { S.watchRemote(user.id); return S.onRemoteData((m) => setData((d) => mergeData(d, m))); }, []);
   useEffect(() => { if (mainRef.current) mainRef.current.scrollTop = 0; }, [screen]);
-  // virou o dia com o app aberto
-  useEffect(() => { const i = setInterval(() => setDay((d) => d), 60000); return () => clearInterval(i); }, []);
+  // virou o dia com o app aberto: a agenda que estava em "hoje" passa para o dia novo e a tela se atualiza
+  const [, setTick] = useState(0);
+  const todayRef = useRef(today());
+  useEffect(() => {
+    const i = setInterval(() => {
+      const t = today();
+      if (t !== todayRef.current) { const old = todayRef.current; todayRef.current = t; setDay((d) => (d === old ? t : d)); setTick((x) => x + 1); }
+    }, 30000);
+    return () => clearInterval(i);
+  }, []);
 
-  const update = (fn) => setData((d) => { const n = structuredClone(d); fn(n); S.save(user.id, n); return n; });
+  const update = (fn) => setData((d) => { const n = structuredClone(d); fn(n); stampChanges(d, n); S.save(user.id, n); return n; });
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
   const close = () => setSheet(null);
@@ -276,7 +286,7 @@ function Inicio(ctx) {
   const T = today();
   const todays = data.appts.filter((a) => a.day === T).sort((a, b) => toMin(a.time) - toMin(b.time));
   const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
-  const next = todays.find((a) => !a.paid && toMin(a.time) + (a.dur || 30) > nowMin) || todays.find((a) => !a.paid);
+  const next = todays.find((a) => !a.paid && toMin(a.time) + (a.dur || 30) > nowMin);
   const rest = todays.filter((a) => a !== next);
   const dayTotal = todays.reduce((t, a) => t + (a.price || 0), 0);
   const leadsToday = data.leads.filter((l) => l.stage === 0 && (!l.ret || l.ret <= T));
@@ -301,7 +311,7 @@ function Inicio(ctx) {
       <button class="row between baseline head-tap" onClick=${() => go('agenda')}>
         <h2>Hoje</h2><span class="muted small">${todays.length ? todays.length + ' atendimento' + (todays.length === 1 ? '' : 's') + ' · ' + money(dayTotal) : 'nenhum horário'} ›</span>
       </button>
-      ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${todays.length ? 'Todos os atendimentos de hoje já foram pagos.' : 'Nenhum horário hoje.'}</p>`}
+      ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${!todays.length ? 'Nenhum horário hoje.' : todays.every((a) => a.paid) ? 'Todos os atendimentos de hoje já foram pagos.' : 'Os horários de hoje já passaram. Toque em quem ainda não pagou para marcar.'}</p>`}
       ${rest.length ? html`<div class="day-list">${rest.map((a) => html`<button class="day-line" onClick=${() => open({ type: 'appt', id: a.id })}>
         <strong class="day-time">${a.time}</strong>
         <span class="grow col left"><span class="ell">${apptName(data, a)}</span><span class="muted tiny ell">${(a.services || []).join(' + ')}</span></span>
@@ -447,17 +457,22 @@ function ApptRow({ a, ctx, compact }) {
 }
 
 function ApptMenu({ data, s, open, close, update, toast }) {
+  const [ask, setAsk] = useState(false);
   const a = data.appts.find((x) => x.id === s.id);
   if (!a) return null;
   const name = apptName(data, a);
-  const [ask, setAsk] = useState(false);
   return html`<${Sheet} title=${name + ' · ' + a.time} onClose=${close}>
     <p class="muted small">${dayLabel(a.day)} · ${(a.services || []).join(' + ')} · ${money(a.price)}</p>
     <div class="stack">
       ${!a.paid ? html`<button class="btn ghost" onClick=${() => open({ type: 'resched', id: a.id })}>Remarcar</button>` : null}
       ${a.paid ? html`<button class="btn ghost" onClick=${() => { update((n) => { const x = n.appts.find((y) => y.id === a.id); x.paid = false; x.pays = []; }); toast('Pagamento desfeito.'); close(); }}>Desfazer pagamento</button>` : null}
       ${a.clientId ? html`<button class="btn ghost" onClick=${() => open({ type: 'client', id: a.clientId })}>Ver ficha da cliente</button>` : null}
-      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>Cancelar horário</button>` : html`<div class="card tint"><strong>Cancelar este horário?</strong><div class="row gap"><button class="btn small danger" onClick=${() => { update((n) => { n.appts = n.appts.filter((y) => y.id !== a.id); }); toast('Horário cancelado.'); close(); }}>Sim, cancelar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
+      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>Cancelar horário</button>` : html`<div class="card tint"><strong>Cancelar este horário?</strong><div class="row gap"><button class="btn small danger" onClick=${() => { let back = false; update((n) => {
+          n.appts = n.appts.filter((y) => y.id !== a.id);
+          // lead que só tinha este horário volta para Interessada (e aparece para retornar hoje)
+          const l = a.leadId && n.leads.find((y) => y.id === a.leadId);
+          if (l && l.stage === 1 && !n.appts.some((y) => y.leadId === l.id)) { l.stage = 0; l.ret = today(); back = true; }
+        }); toast(back ? 'Horário cancelado. ' + first(name) + ' voltou para Interessadas.' : 'Horário cancelado.'); close(); }}>Sim, cancelar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
     </div>
   </${Sheet}>`;
 }
@@ -543,6 +558,9 @@ function NewApptSheet(ctx) {
   const q = norm(st.query.trim());
   const shown = people.filter((p) => (!q || norm(p.label).includes(q)) || p.key === st.person).slice(0, q ? 30 : 12);
   const isNew = st.person === 'new';
+  // cliente nova com telefone de alguém que já está cadastrada (evita ficha repetida)
+  const pk = st.newPhone.replace(/\D/g, '').slice(-8);
+  const same = isNew && pk.length === 8 ? data.clients.find((c) => (c.phone || '').replace(/\D/g, '').slice(-8) === pk) : null;
   const who = isNew ? (st.newName.trim() ? { name: st.newName.trim(), phone: st.newPhone } : null) : people.find((p) => p.key === st.person);
   const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? (st.manual != null ? 'Digite o horário.' : 'Escolha um horário.') : '';
   const T = today();
@@ -587,6 +605,7 @@ function NewApptSheet(ctx) {
         <${Field} label="Nome"><input value=${st.newName} onInput=${(e) => set({ newName: e.target.value })} autocapitalize="words" /></${Field}>
         <${Field} label="WhatsApp"><input type="tel" inputmode="tel" value=${st.newPhone} onInput=${(e) => set({ newPhone: maskPhone(e.target.value) })} placeholder="(11) 90000-0000" /></${Field}>
       </div>` : null}
+      ${same ? html`<div class="card tint row between gap"><span class="small">Já existe <strong>${same.name}</strong> com esse WhatsApp.</span><button type="button" class="btn small primary" onClick=${() => set({ person: 'c:' + same.id })}>Usar ela</button></div>` : null}
     </div>
     <div class="section">
       <h3>Serviços</h3>
@@ -685,7 +704,7 @@ function PaySheet(ctx) {
       else if (x.leadId) { const l = n.leads.find((y) => y.id === x.leadId); if (l && l.stage < 2) { leadToClient(n, x.leadId); became = true; } }
       x.paid = true; x.paidAt = new Date().toISOString();
       x.services = st.services.slice(); x.price = total; x.confirmed = true;
-      x.items = st.services.map((sv) => ({ service: sv, price: svcBy[sv] ? svcBy[sv].price : total }));
+      x.items = splitItems(st.services, svcBy, total);
       x.pays = st.pays.map((p, i) => ({ method: p.method, amount: Math.round(amounts[i] * 100) / 100 })).filter((p) => p.amount > 0);
       if (!x.pays.length) x.pays = [{ method: st.pays[st.pays.length - 1].method, amount: 0 }];
     });
@@ -712,6 +731,15 @@ function PaySheet(ctx) {
       ${rest < 0 ? html`<p class="error">Os valores passam do total em ${money(-rest)}. Diminua algum.</p>` : null}
     </div>
   </${Sheet}>`;
+}
+
+// Divide o total pago entre os serviços, na proporção da tabela (com desconto, cada um fica com a sua parte)
+function splitItems(services, svcBy, total) {
+  const base = services.map((sv) => (svcBy[sv] ? svcBy[sv].price : 0));
+  const sum = base.reduce((t, v) => t + v, 0);
+  const parts = base.map((v) => Math.round((sum ? (v / sum) * total : total / services.length) * 100) / 100);
+  if (parts.length) parts[parts.length - 1] = Math.round((total - parts.slice(0, -1).reduce((t, v) => t + v, 0)) * 100) / 100;
+  return services.map((sv, i) => ({ service: sv, price: parts[i] }));
 }
 
 // ---------- Mensagem pronta ----------
@@ -791,7 +819,7 @@ function Leads(ctx) {
           <button class=${'btn small ' + (ig ? 'black' : 'green-solid')} onClick=${() => open(leadMsgSheet(ctx, l))}><${Icon} d=${ig ? P.ig : P.wa} size=${16} /> ${ig ? 'Instagram' : 'WhatsApp'}</button>
           ${l.stage === 0 ? html`<button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'l:' + l.id, services: l.interest && data.services.some((x) => x.name === l.interest) ? [l.interest] : [] })}>Agendar horário</button>` : null}
           ${l.stage === 1 ? html`<button class="btn small primary" onClick=${() => { update((n) => leadToClient(n, l.id)); toast(first(l.name) + ' virou cliente e já está em Clientes.'); }}>Virou cliente</button>` : null}
-          ${l.stage === 2 && l.clientId ? html`<button class="btn small ghost" onClick=${() => open({ type: 'client', id: l.clientId })}>Ver ficha</button>` : null}
+          ${l.stage === 2 && l.clientId && data.clients.some((c) => c.id === l.clientId) ? html`<button class="btn small ghost" onClick=${() => open({ type: 'client', id: l.clientId })}>Ver ficha</button>` : null}
           <button class="btn small ghost" onClick=${() => open({ type: 'leadForm', id: l.id })}>Editar</button>
         </div>
       </article>`;
@@ -1078,7 +1106,9 @@ function Bars({ title, rows, fmt, limit }) {
 
 function Analise({ data, paid, total, gTotal }) {
   const group = (rows) => { const m = {}; rows.forEach(([k, v]) => { m[k] = m[k] || { label: k, count: 0, sum: 0 }; m[k].count += 1; m[k].sum += v; }); return Object.values(m).sort((a, b) => b.sum - a.sum); };
-  const svc = group(paid.flatMap((a) => (a.items && a.items.length ? a.items.map((i) => [i.service, i.price]) : [[(a.services || []).join(' + '), a.price]])));
+  // atendimentos antigos podem ter itens com preço de tabela: ajusta para somar o que foi pago
+  const itemsOf = (a) => { const sum = a.items.reduce((t, i) => t + (i.price || 0), 0); const f = sum ? (a.price || 0) / sum : 0; return a.items.map((i) => [i.service, sum ? (i.price || 0) * f : (a.price || 0) / a.items.length]); };
+  const svc = group(paid.flatMap((a) => (a.items && a.items.length ? itemsOf(a) : [[(a.services || []).join(' + '), a.price]])));
   const pay = group(paid.flatMap((a) => (a.pays || []).map((p) => [p.method, p.amount])));
   const cli = group(paid.map((a) => [apptName(data, a), a.price]));
   const origins = {};
@@ -1159,7 +1189,12 @@ function ServiceForm({ data, s, close, update, toast }) {
     update((n) => {
       if (x) {
         const i = n.services.findIndex((y) => y.id === x.id);
-        if (x.name !== v.name) n.appts.forEach((a) => { if (!a.paid) a.services = (a.services || []).map((sv) => (sv === x.name ? v.name : sv)); });
+        if (x.name !== v.name) {
+          const ren = (sv) => (sv === x.name ? v.name : sv);
+          n.appts.forEach((a) => { a.services = (a.services || []).map(ren); if (a.items) a.items.forEach((it) => { it.service = ren(it.service); }); });
+          n.leads.forEach((l) => { if (l.interest === x.name) l.interest = v.name; });
+          n.clients.forEach((c) => { if (c.interest === x.name) c.interest = v.name; });
+        }
         n.services[i] = { ...n.services[i], ...v };
       } else n.services.push({ id: uid(), ...v });
     });
@@ -1414,7 +1449,9 @@ render(html`<${Root} />`, document.getElementById('app'));
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // Versão nova publicada: recarrega sozinho quando ela assume, e procura atualização ao voltar para o app
   let hadSW = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) location.reload(); hadSW = true; });
+  // espera fechar a janela aberta (formulário) para não perder o que ela está digitando
+  const reloadWhenFree = () => { if (document.querySelector('.sheet')) setTimeout(reloadWhenFree, 2000); else location.reload(); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) reloadWhenFree(); hadSW = true; });
   navigator.serviceWorker.register('sw.js').then((reg) => {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
   }).catch(() => {});
