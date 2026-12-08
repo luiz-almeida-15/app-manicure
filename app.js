@@ -3,7 +3,7 @@ import * as S from './store.js';
 import {
   WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
-  money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes, timeWarning,
+  money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
@@ -294,7 +294,7 @@ function Inicio(ctx) {
   const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30)));
   // dinheiro do mês
   const month = T.slice(0, 7);
-  const received = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
+  const received = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
   const spent = data.purchases.filter((p) => p.date.slice(0, 7) === month).reduce((t, p) => t + num(p.amount), 0);
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
   const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1);
@@ -1014,7 +1014,9 @@ function Caixa(ctx) {
   const [month, setMonth] = useState(today().slice(0, 7));
   const [y, m] = month.split('-').map(Number);
   const shift = (k) => { const dt = new Date(y, m - 1 + k, 1); setMonth(dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')); };
-  const paid = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+  const byPay = data.settings.paidBy === 'pay';
+  const when = (a) => (byPay && a.paidAt ? a.paidAt : a.day + 'T' + a.time);
+  const paid = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).sort((a, b) => (when(a) < when(b) ? 1 : -1));
   const total = paid.reduce((t, a) => t + (a.price || 0), 0);
   const gastos = data.purchases.filter((p) => p.date.slice(0, 7) === month).sort((a, b) => (a.date < b.date ? 1 : -1));
   const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
@@ -1069,7 +1071,7 @@ function Caixa(ctx) {
         <h2>Pagamentos</h2>
         ${paid.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
         ${paid.map((a) => html`<button class="line plain" onClick=${() => open({ type: 'appt', id: a.id })}>
-          <span class="muted small w48">${ddmm(a.day)}</span>
+          <span class="muted small w48">${ddmm(payDay(data.settings, a))}</span>
           <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')} · ${(a.pays || []).map((p) => p.method).join(' + ')}</span></span>
           <strong class="small">${money(a.price)}</strong>
         </button>`)}
@@ -1226,6 +1228,10 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
     <div class="section">
       <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
       ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${fmt2(num(dep.value))} onChange=${(e) => update((n) => { n.settings.deposit.value = num(e.target.value); })} /></div></${Field}>` : null}
+    </div>
+    <div class="section"><h3>O Recebido conta pelo</h3>
+      <div class="pills">${[['day', 'Dia do atendimento'], ['pay', 'Dia do pagamento']].map(([v, l]) => html`<${Pill} on=${(data.settings.paidBy || 'day') === v} onClick=${() => update((n) => { n.settings.paidBy = v; })}>${l}</${Pill}>`)}</div>
+      <span class="muted small">${data.settings.paidBy === 'pay' ? 'Ex.: atendeu dia 30/11 e recebeu dia 2/12, entra em dezembro.' : 'Ex.: atendeu dia 30/11 e recebeu dia 2/12, entra em novembro.'}</span>
     </div>
     <div class="section"><h3>Horário de atendimento</h3>
       <div class="grid2">
