@@ -271,29 +271,70 @@ function SheetRouter({ sheet, ctx }) {
 // INÍCIO
 // =====================================================================
 function Inicio(ctx) {
-  const { data, profiles, open, go, update } = ctx;
+  const { data, profiles, open, go } = ctx;
   const T = today();
   const todays = data.appts.filter((a) => a.day === T).sort((a, b) => toMin(a.time) - toMin(b.time));
   const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
   const next = todays.find((a) => !a.paid && toMin(a.time) + (a.dur || 30) > nowMin) || todays.find((a) => !a.paid);
+  const rest = todays.filter((a) => a !== next);
+  const dayTotal = todays.reduce((t, a) => t + (a.price || 0), 0);
   const leadsToday = data.leads.filter((l) => l.stage === 0 && (!l.ret || l.ret <= T));
   const bdays = profiles.filter((c) => c.bdIn <= 6).sort((a, b) => a.bdIn - b.bdIn);
-  const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30))).slice(0, 6);
+  const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30)));
+  // dinheiro do mês
   const month = T.slice(0, 7);
-  const monthTotal = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
+  const received = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
+  const spent = data.purchases.filter((p) => p.date.slice(0, 7) === month).reduce((t, p) => t + num(p.amount), 0);
+  const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
+  const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1);
+  const toReceive = weekOpen.reduce((t, a) => t + (a.price || 0), 0);
+  const mName = MONTHS[pd(T).getMonth()];
+  const toCall = bdays.map((c) => ['bday', c]).concat(callNow.filter((c) => !bdays.includes(c)).map((c) => ['call', c]));
+
+  const callBtn = ([kind, c]) => kind === 'bday'
+    ? html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'bday', title: 'Aniversário', to: c.name, phone: c.phone, make: (cfg) => msgText(cfg, 'bday', personVals(c.name, c.fav)) })}>Parabéns</button>`
+    : (() => { const [, , title, key] = clientMessage(c, data.settings); return html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}>Chamar</button>`; })();
 
   return html`
     <section class="card">
-      <div class="row between baseline"><h2>Próximo atendimento</h2><span class="muted small">${todays.length} hoje</span></div>
+      <button class="row between baseline head-tap" onClick=${() => go('agenda')}>
+        <h2>Hoje</h2><span class="muted small">${todays.length ? todays.length + ' atendimento' + (todays.length === 1 ? '' : 's') + ' · ' + money(dayTotal) : 'nenhum horário'} ›</span>
+      </button>
       ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${todays.length ? 'Todos os atendimentos de hoje já foram pagos.' : 'Nenhum horário hoje.'}</p>`}
+      ${rest.length ? html`<div class="day-list">${rest.map((a) => html`<button class="day-line" onClick=${() => open({ type: 'appt', id: a.id })}>
+        <strong class="day-time">${a.time}</strong>
+        <span class="grow col left"><span class="ell">${apptName(data, a)}</span><span class="muted tiny ell">${(a.services || []).join(' + ')}</span></span>
+        <span class=${'tiny ' + (a.paid ? 'green' : toMin(a.time) + (a.dur || 30) <= nowMin ? 'amber' : 'muted')}>${a.paid ? 'Pago' : toMin(a.time) + (a.dur || 30) <= nowMin ? 'A receber' : money(a.price)}</span>
+      </button>`)}</div>` : null}
       <div class="row gap">
         <button class="btn primary grow" onClick=${() => open({ type: 'newAppt' })}><${Icon} d=${P.plus} /> Novo horário</button>
         <button class="btn ghost grow" onClick=${() => go('agenda')}>Ver agenda</button>
       </div>
     </section>
 
+    <section class="col gap6">
+      <button class="row between baseline head-tap px4" onClick=${() => go('fin')}><h2>Dinheiro de ${mName}</h2><span class="muted small">Ver caixa ›</span></button>
+      <div class="grid2">
+        <button class="card stat tap dark-stat" onClick=${() => go('fin')}><span class="small">Recebido</span><strong>${money(received)}</strong></button>
+        <button class="card stat tap" onClick=${() => go('fin', 'receber')}><span class="muted small">A receber na semana</span><strong>${money(toReceive)}</strong></button>
+        <button class="card stat tap" onClick=${() => go('fin', 'gastos')}><span class="muted small">Gastos</span><strong>${money(spent)}</strong></button>
+        <button class="card stat tap" onClick=${() => go('fin', 'analise')}><span class="muted small">Lucro</span><strong class=${received - spent < 0 ? 'amber' : 'green'}>${money(received - spent)}</strong></button>
+      </div>
+    </section>
+
+    ${toCall.length ? html`<section class="card">
+      <button class="row between baseline head-tap" onClick=${() => go('clientes')}><div class="col left"><h2>Clientes para chamar</h2><span class="muted small">Aniversários da semana e quem passou do tempo de voltar</span></div><span class="muted small">${toCall.length} ›</span></button>
+      ${toCall.slice(0, 5).map((it) => { const [kind, c] = it; return html`<div class="line">
+        <div class="grow col">${kind === 'bday'
+          ? html`<strong>${c.name}</strong><span class="muted small">🎂 Aniversário ${c.bdIn === 0 ? 'hoje' : c.bdIn === 1 ? 'amanhã' : 'dia ' + c.bday}${c.fav ? ' · gosta de ' + c.fav.toLowerCase() : ''}</span>`
+          : html`<span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : ''}${lastShort(c)}</span>`}</div>
+        ${callBtn(it)}
+      </div>`; })}
+      ${toCall.length > 5 ? html`<button class="link self-start" onClick=${() => go('clientes')}>Ver mais ${toCall.length - 5}</button>` : null}
+    </section>` : null}
+
     <section class="card">
-      <div class="row between baseline"><h2>Leads para retornar hoje</h2>${leadsToday.length ? html`<span class="muted small">${leadsToday.length}</span>` : null}</div>
+      <button class="row between baseline head-tap" onClick=${() => go('leads')}><h2>Leads para retornar hoje</h2><span class="muted small">${leadsToday.length ? leadsToday.length + ' ' : ''}›</span></button>
       ${leadsToday.length === 0 ? html`<p class="muted small">Nenhum lead esperando retorno.</p>` : null}
       ${leadsToday.slice(0, 5).map((l) => html`<div class="line">
         <div class="grow col"><strong>${l.name}</strong><span class="muted small">${l.origin}${l.note ? ' · ' + l.note : ''}</span></div>
@@ -303,27 +344,6 @@ function Inicio(ctx) {
         <button class="link" onClick=${() => go('leads')}>Ver todos os leads</button>
         <button class="link" onClick=${() => open({ type: 'leadForm' })}>+ Novo lead</button>
       </div>
-    </section>
-
-    ${bdays.length ? html`<section class="card">
-      <h2>Aniversários da semana</h2>
-      ${bdays.map((c) => html`<div class="line">
-        <div class="grow col"><strong>${c.name}</strong><span class="muted small">${c.bdIn === 0 ? 'hoje' : c.bdIn === 1 ? 'amanhã' : 'dia ' + c.bday}${c.fav ? ' · gosta de ' + c.fav.toLowerCase() : ''}</span></div>
-        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'bday', title: 'Aniversário', to: c.name, phone: c.phone, make: (cfg) => msgText(cfg, 'bday', personVals(c.name, c.fav)) })}>Parabéns</button>
-      </div>`)}
-    </section>` : null}
-
-    ${callNow.length ? html`<section class="card">
-      <div class="col"><h2>Hora de chamar</h2><span class="muted small">Passaram do tempo que costumam voltar</span></div>
-      ${callNow.map((c) => { const [, text, title, key] = clientMessage(c, data.settings); return html`<div class="line">
-        <div class="grow col"><span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : ''}${lastShort(c)}</span></div>
-        <button class="btn small outline-green" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}>Chamar</button>
-      </div>`; })}
-    </section>` : null}
-
-    <section class="card dark">
-      <div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[pd(T).getMonth()]}</span><strong class="big">${money(monthTotal)}</strong></div>
-      <button class="btn small white" onClick=${() => go('fin')}>Ver caixa</button>
     </section>
 `;
 }
@@ -953,7 +973,7 @@ function ClientForm({ data, s, close, update, toast, open }) {
 // =====================================================================
 function Caixa(ctx) {
   const { data, open } = ctx;
-  const [tab, setTab] = useState('resumo');
+  const [tab, setTab] = useState(ctx.hint === 'gastos' || ctx.hint === 'analise' ? ctx.hint : 'resumo');
   const [month, setMonth] = useState(today().slice(0, 7));
   const [y, m] = month.split('-').map(Number);
   const shift = (k) => { const dt = new Date(y, m - 1 + k, 1); setMonth(dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')); };
