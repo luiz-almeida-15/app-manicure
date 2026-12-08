@@ -236,7 +236,7 @@ function Main({ user, data, setData, onSignOut }) {
         ${screen === 'servicos' ? html`<button class="back" onClick=${() => go('inicio')}><${Icon} d=${P.left} size=${16} /> Voltar</button>` : html`<span class="muted small">${longToday()}</span>`}
         <h1>${titles[screen]}</h1>
       </div>
-      <button class="avatar" aria-label="Minha conta" onClick=${() => open({ type: 'conta' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : null}</button>
+      <button class="avatar" aria-label="Menu" onClick=${() => open({ type: 'menu' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : menuHot(data) ? html`<span class="dot-new" aria-hidden="true" />` : null}</button>
     </header>
     ${sync === 'offline' ? html`<div class="offline">Sem internet: o que você fizer fica salvo no aparelho e sobe quando a conexão voltar.</div>` : null}
     <main ref=${mainRef} class="content">
@@ -260,7 +260,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -280,11 +280,8 @@ function Inicio(ctx) {
   const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30))).slice(0, 6);
   const month = T.slice(0, 7);
   const monthTotal = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
-  const showInstall = !isStandalone() && !data.settings.installHidden;
 
   return html`
-    <${Atalhos} ctx=${ctx} showInstall=${showInstall} />
-
     <section class="card">
       <div class="row between baseline"><h2>Próximo atendimento</h2><span class="muted small">${todays.length} hoje</span></div>
       ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${todays.length ? 'Todos os atendimentos de hoje já foram pagos.' : 'Nenhum horário hoje.'}</p>`}
@@ -330,9 +327,14 @@ function Inicio(ctx) {
 `;
 }
 
-// Atalhos rápidos do Início: tudo a um toque. Os avisos (instalar o app, conferir serviços) viram atalhos com um pontinho.
-function Atalhos({ ctx, showInstall }) {
-  const { data, profiles, open, go } = ctx;
+// Menu do botão com as iniciais: atalhos rápidos a um toque + Minha conta.
+// Os avisos (instalar o app, conferir serviços) viram atalhos com um pontinho, e o botão mostra um pontinho enquanto houver aviso.
+const showInstallOf = (data) => !isStandalone() && !data.settings.installHidden;
+const menuHot = (data) => showInstallOf(data) || !data.settings.servicesChecked;
+
+function MenuSheet(ctx) {
+  const { data, profiles, open, go, close, user } = ctx;
+  const showInstall = showInstallOf(data);
   const items = [
     ['Novo horário', P.calPlus, () => open({ type: 'newAppt' })],
     ['Marcar pago', P.check, () => open({ type: 'pickPay' })],
@@ -344,12 +346,19 @@ function Atalhos({ ctx, showInstall }) {
     ['Importar WhatsApp', P.download, () => open({ type: 'importWa' })]
   ];
   if (showInstall) items.push(['Instalar app', P.phone, () => open({ type: 'install' }), true]);
-  return html`<nav class="quick" aria-label="Atalhos">
-    ${items.map(([label, d, fn, dot]) => html`<button class=${'quick-btn' + (dot ? ' hot' : '')} onClick=${fn}>
-      <span class="quick-ic"><${Icon} d=${d} size=${22} />${dot ? html`<span class="quick-dot" aria-label="novo" />` : null}</span>
-      <span class="quick-lb">${label}</span>
-    </button>`)}
-  </nav>`;
+  return html`<${Sheet} title="Atalhos" onClose=${close}>
+    <nav class="quick" aria-label="Atalhos">
+      ${items.map(([label, d, fn, dot]) => html`<button class=${'quick-btn' + (dot ? ' hot' : '')} onClick=${fn}>
+        <span class="quick-ic"><${Icon} d=${d} size=${22} />${dot ? html`<span class="quick-dot" aria-label="novo" />` : null}</span>
+        <span class="quick-lb">${label}</span>
+      </button>`)}
+    </nav>
+    <button class="card line plain" onClick=${() => open({ type: 'conta' })}>
+      <span class="avatar small-av" aria-hidden="true">${initials(data.profile.name || user.email || 'Eu')}</span>
+      <div class="grow col left"><strong>Minha conta</strong><span class="muted small">Nome, sinal, horário de atendimento, mensagens</span></div>
+      <${Icon} d=${P.right} />
+    </button>
+  </${Sheet}>`;
 }
 
 // "Marcar pago" pelo atalho: escolhe o atendimento (hoje e dias anteriores que ainda não foram pagos)

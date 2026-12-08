@@ -196,3 +196,4 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .quick-btn.hot .quick-ic { background: var(--tint); border-color: #EBC9D8; }
 .quick-dot { position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 6px; background: var(--accent); border: 2px solid var(--bg); }
 .quick-lb { font-size: 12px; font-weight: 600; line-height: 1.2; text-align: center; }
+.dot-new { position: absolute; right: 0; top: 0; width: 12px; height: 12px; border-radius: 6px; background: #E5484D; border: 2px solid var(--bg); }
