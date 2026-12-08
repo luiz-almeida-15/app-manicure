@@ -2,7 +2,7 @@ import { html, render, useState, useEffect, useMemo, useRef } from './vendor/pre
 import * as S from './store.js';
 import {
   WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
-  uid, pd, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
+  uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText
@@ -918,7 +918,18 @@ function Caixa(ctx) {
   const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
   const T = today();
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
-  const toReceive = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).reduce((t, a) => t + (a.price || 0), 0);
+  const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
+  const toReceive = weekOpen.reduce((t, a) => t + (a.price || 0), 0);
+  const [showWeek, setShowWeek] = useState(false);
+  const nowT = new Date().toTimeString().slice(0, 5);
+  const [per, setPer] = useState('week');
+  const [rng, setRng] = useState({ from: wk0, to: wk1 });
+  const mo0 = T.slice(0, 8) + '01', mo1 = addD(iso(new Date(pd(T).getFullYear(), pd(T).getMonth() + 1, 1)), -1);
+  const PERIODS = [['week', 'Esta semana', wk0, wk1], ['next', 'Próxima semana', addD(wk0, 7), addD(wk1, 7)], ['month', 'Este mês', mo0, mo1], ['custom', 'Escolher datas', rng.from, rng.to]];
+  const [, , r0, r1Raw] = PERIODS.find((x) => x[0] === per);
+  const r1 = r1Raw < r0 ? r0 : r1Raw;
+  const perList = data.appts.filter((a) => !a.paid && a.day >= r0 && a.day <= r1).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
+  const perTotal = perList.reduce((t, a) => t + (a.price || 0), 0);
 
   return html`
     <div class="row gap6">
@@ -932,8 +943,26 @@ function Caixa(ctx) {
       <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:#D9CFD4">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
       <div class="grid2">
         <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
-        <div class="card stat"><span class="muted small">A receber esta semana</span><strong>${money(toReceive)}</strong></div>
+        <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
+          <span class="muted small">A receber esta semana</span>
+          <span class="row between"><strong>${money(toReceive)}</strong><span class="muted tiny">${weekOpen.length} cliente${weekOpen.length === 1 ? '' : 's'} ${showWeek ? '▴' : '▾'}</span></span>
+        </button>
       </div>
+      ${showWeek ? html`<section class="card">
+        <div class="row between"><h2>A receber</h2><button class="link small" onClick=${() => setShowWeek(false)}>Fechar</button></div>
+        <div class="pills">${PERIODS.map(([id, label]) => html`<${Pill} small on=${per === id} onClick=${() => setPer(id)}>${label}</${Pill}>`)}</div>
+        ${per === 'custom' ? html`<div class="grid2">
+          <${Field} label="De"><input type="date" value=${rng.from} onInput=${(e) => e.target.value && setRng((x) => ({ ...x, from: e.target.value }))} /></${Field}>
+          <${Field} label="Até"><input type="date" value=${rng.to} min=${rng.from} onInput=${(e) => e.target.value && setRng((x) => ({ ...x, to: e.target.value }))} /></${Field}>
+        </div>` : null}
+        <div class="card tint"><span class="small">De ${WDS[pd(r0).getDay()].toLowerCase()} ${dm(r0)} a ${WDS[pd(r1).getDay()].toLowerCase()} ${dm(r1)}</span><strong class="big">${money(perTotal)}</strong><span class="muted tiny">${perList.length} horário${perList.length === 1 ? '' : 's'} marcado${perList.length === 1 ? '' : 's'} ainda não pago${perList.length === 1 ? '' : 's'}</span></div>
+        ${perList.length === 0 ? html`<p class="muted small">Nenhum horário a receber neste período.</p>` : null}
+        ${perList.map((a) => { const past = a.day < T || (a.day === T && a.time < nowT); return html`<button class="line plain" key=${a.id} onClick=${() => open({ type: 'appt', id: a.id })}>
+          <span class="col left nowrap" style="flex:0 0 62px"><span class="small">${WDS[pd(a.day).getDay()]} ${dm(a.day)}</span><span class="muted tiny">${a.time}</span></span>
+          <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')}${past ? html` · <span class="amber">já passou, marcar pago</span>` : ''}</span></span>
+          <strong class="small nowrap">${money(a.price || 0)}</strong>
+        </button>`; })}
+      </section>` : null}
       <section class="card">
         <h2>Pagamentos</h2>
         ${paid.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
