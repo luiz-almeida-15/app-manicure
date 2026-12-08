@@ -918,7 +918,10 @@ function Caixa(ctx) {
   const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
   const T = today();
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
-  const toReceive = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).reduce((t, a) => t + (a.price || 0), 0);
+  const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
+  const toReceive = weekOpen.reduce((t, a) => t + (a.price || 0), 0);
+  const [showWeek, setShowWeek] = useState(false);
+  const nowT = new Date().toTimeString().slice(0, 5);
 
   return html`
     <div class="row gap6">
@@ -932,8 +935,21 @@ function Caixa(ctx) {
       <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:#D9CFD4">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
       <div class="grid2">
         <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
-        <div class="card stat"><span class="muted small">A receber esta semana</span><strong>${money(toReceive)}</strong></div>
+        <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
+          <span class="muted small">A receber esta semana</span>
+          <span class="row between"><strong>${money(toReceive)}</strong><span class="muted tiny">${weekOpen.length} cliente${weekOpen.length === 1 ? '' : 's'} ${showWeek ? '▴' : '▾'}</span></span>
+        </button>
       </div>
+      ${showWeek ? html`<section class="card">
+        <div class="row between"><h2>A receber esta semana</h2><button class="link small" onClick=${() => setShowWeek(false)}>Fechar</button></div>
+        <p class="muted tiny">Horários marcados de ${WDS[0].toLowerCase()} ${dm(wk0)} a ${WDS[6].toLowerCase()} ${dm(wk1)} que ainda não foram pagos.</p>
+        ${weekOpen.length === 0 ? html`<p class="muted small">Nenhum horário a receber nesta semana.</p>` : null}
+        ${weekOpen.map((a) => { const past = a.day < T || (a.day === T && a.time < nowT); return html`<button class="line plain" key=${a.id} onClick=${() => open({ type: 'appt', id: a.id })}>
+          <span class="col left nowrap" style="flex:0 0 62px"><span class="small">${WDS[pd(a.day).getDay()]} ${dm(a.day)}</span><span class="muted tiny">${a.time}</span></span>
+          <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')}${past ? html` · <span class="amber">já passou, marcar pago</span>` : ''}</span></span>
+          <strong class="small nowrap">${money(a.price || 0)}</strong>
+        </button>`; })}
+      </section>` : null}
       <section class="card">
         <h2>Pagamentos</h2>
         ${paid.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
