@@ -187,3 +187,16 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .stack.tight .row { align-items: center; }
 .preview { background: #E7F6EC; border-radius: 14px 14px 14px 4px; padding: 12px 14px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; color: var(--ink); }
 .nowrap { white-space: nowrap; }
+
+/* ---------- atalhos rápidos (Início) ---------- */
+.quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 10px; }
+.quick-btn { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px 6px 12px; justify-content: flex-start; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--ink); min-height: 104px; }
+.quick-ic { position: relative; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 14px; background: var(--tint); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; }
+.quick-btn:active { background: var(--tint); }
+.quick-btn.hot { border-color: #EBC9D8; }
+.quick-ic.small { width: 40px; height: 40px; flex-basis: 40px; }
+.card.hot-line { background: var(--tint); border-color: #EBC9D8; }
+.card.hot-line .quick-ic { background: #fff; }
+.quick-dot { position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 6px; background: var(--accent); border: 2px solid #fff; }
+.quick-lb { font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center; }
+.dot-new { position: absolute; right: 0; top: 0; width: 12px; height: 12px; border-radius: 6px; background: #E5484D; border: 2px solid var(--bg); }

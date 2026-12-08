@@ -28,7 +28,17 @@ const P = {
   cal: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4',
   share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
   ig: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zM12 8a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM17.5 6.5h.01',
-  filter: 'M4 6h16M7 12h10M10 18h4'
+  filter: 'M4 6h16M7 12h10M10 18h4',
+  // atalhos do Início
+  calPlus: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4M12 13v5M9.5 15.5h5',
+  check: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM8 12.5l3 3 5-6',
+  leadPlus: 'M10 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM3 21c0-4 3-6 7-6c1.3 0 2.5.2 3.5.7M19 14v6M16 17h6',
+  receipt: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3',
+  clock: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l3 2',
+  tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 7.5h.01',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  user: 'M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM4 21c0-4 3.5-6 8-6s8 2 8 6',
+  phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2'
 };
 const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
 
@@ -182,6 +192,7 @@ function Root() {
 
 function Main({ user, data, setData, onSignOut }) {
   const [screen, setScreen] = useState('inicio');
+  const [hint, setHint] = useState(null); // pedido de um atalho para a tela aberta (ex.: abrir "A receber" no Caixa)
   const [sheet, setSheet] = useState(null);
   const [toastText, setToast] = useState(null);
   const [sync, setSync] = useState('saved');
@@ -198,10 +209,10 @@ function Main({ user, data, setData, onSignOut }) {
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
   const close = () => setSheet(null);
-  const go = (s) => { setScreen(s); setSheet(null); };
+  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
-  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, screen };
+  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, screen, hint };
 
   // Converte lead em cliente (sem duplicar)
   ctx.leadToClient = (n, leadId) => {
@@ -226,7 +237,7 @@ function Main({ user, data, setData, onSignOut }) {
         ${screen === 'servicos' ? html`<button class="back" onClick=${() => go('inicio')}><${Icon} d=${P.left} size=${16} /> Voltar</button>` : html`<span class="muted small">${longToday()}</span>`}
         <h1>${titles[screen]}</h1>
       </div>
-      <button class="avatar" aria-label="Minha conta" onClick=${() => open({ type: 'conta' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : null}</button>
+      <button class="avatar" aria-label="Menu" onClick=${() => open({ type: 'menu' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : menuHot(data) ? html`<span class="dot-new" aria-hidden="true" />` : null}</button>
     </header>
     ${sync === 'offline' ? html`<div class="offline">Sem internet: o que você fizer fica salvo no aparelho e sobe quando a conexão voltar.</div>` : null}
     <main ref=${mainRef} class="content">
@@ -234,7 +245,7 @@ function Main({ user, data, setData, onSignOut }) {
       ${screen === 'agenda' ? html`<${Agenda} ...${ctx} />` : null}
       ${screen === 'leads' ? html`<${Leads} ...${ctx} />` : null}
       ${screen === 'clientes' ? html`<${Clientes} ...${ctx} />` : null}
-      ${screen === 'fin' ? html`<${Caixa} ...${ctx} />` : null}
+      ${screen === 'fin' ? html`<${Caixa} key=${hint || 'fin'} ...${ctx} />` : null}
       ${screen === 'servicos' ? html`<${Servicos} ...${ctx} />` : null}
     </main>
     <nav class="tabs" aria-label="Menu">
@@ -250,7 +261,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -270,20 +281,8 @@ function Inicio(ctx) {
   const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30))).slice(0, 6);
   const month = T.slice(0, 7);
   const monthTotal = data.appts.filter((a) => a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
-  const showInstall = !isStandalone() && !data.settings.installHidden;
 
   return html`
-    ${showInstall ? html`<section class="card tint">
-      <strong>Instale o app na tela de início</strong>
-      <span class="small">Assim ele abre em tela cheia, igual a um app.</span>
-      <div class="row gap"><button class="btn small primary" onClick=${() => open({ type: 'install' })}>Ver como</button><button class="btn small ghost" onClick=${() => update((n) => { n.settings.installHidden = true; })}>Agora não</button></div>
-    </section>` : null}
-    ${!data.settings.servicesChecked ? html`<section class="card tint">
-      <strong>Confira seus serviços e preços</strong>
-      <span class="small">Deixei alguns serviços de exemplo. Ajuste nomes, preços e duração: a agenda e o caixa usam essa tabela.</span>
-      <button class="btn small primary self-start" onClick=${() => go('servicos')}>Conferir serviços</button>
-    </section>` : null}
-
     <section class="card">
       <div class="row between baseline"><h2>Próximo atendimento</h2><span class="muted small">${todays.length} hoje</span></div>
       ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${todays.length ? 'Todos os atendimentos de hoje já foram pagos.' : 'Nenhum horário hoje.'}</p>`}
@@ -326,11 +325,57 @@ function Inicio(ctx) {
       <div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[pd(T).getMonth()]}</span><strong class="big">${money(monthTotal)}</strong></div>
       <button class="btn small white" onClick=${() => go('fin')}>Ver caixa</button>
     </section>
+`;
+}
 
-    <div class="grid2">
-      <button class="btn ghost tall" onClick=${() => go('servicos')}>Serviços e preços</button>
-      <button class="btn ghost tall" onClick=${() => open({ type: 'gasto' })}>Lançar gasto</button>
-    </div>`;
+// Menu do botão com as iniciais: atalhos rápidos a um toque + Minha conta.
+// Os avisos (instalar o app, conferir serviços) viram atalhos com um pontinho, e o botão mostra um pontinho enquanto houver aviso.
+const showInstallOf = (data) => !isStandalone() && !data.settings.installHidden;
+const menuHot = (data) => showInstallOf(data) || !data.settings.servicesChecked;
+
+function MenuSheet(ctx) {
+  const { data, profiles, open, go, close } = ctx;
+  const showInstall = showInstallOf(data);
+  const items = [
+    ['Novo horário', P.calPlus, () => open({ type: 'newAppt' })],
+    ['Marcar pago', P.check, () => open({ type: 'pickPay' })],
+    ['Novo lead', P.leadPlus, () => open({ type: 'leadForm' })],
+    ['Lançar gasto', P.receipt, () => open({ type: 'gasto' })],
+    ['A receber', P.clock, () => go('fin', 'receber')],
+    ['Serviços e preços', P.tag, () => go('servicos'), !data.settings.servicesChecked],
+    ['Mensagem p/ clientes', P.wa, () => open({ type: 'group', key: 'gAll', people: profiles.slice().sort((a, b) => a.name.localeCompare(b.name)) })],
+    ['Importar WhatsApp', P.download, () => open({ type: 'importWa' })],
+    ['Minha conta', P.user, () => open({ type: 'conta' })]
+  ];
+  return html`<${Sheet} title="Atalhos" onClose=${close}>
+    <nav class="quick" aria-label="Atalhos">
+      ${items.map(([label, d, fn, dot]) => html`<button class=${'quick-btn' + (dot ? ' hot' : '')} onClick=${fn}>
+        <span class="quick-ic"><${Icon} d=${d} size=${22} />${dot ? html`<span class="quick-dot" aria-label="novo" />` : null}</span>
+        <span class="quick-lb">${label}</span>
+      </button>`)}
+    </nav>
+    ${showInstall ? html`<button class="card line plain hot-line" onClick=${() => open({ type: 'install' })}>
+      <span class="quick-ic small"><${Icon} d=${P.phone} size=${20} /><span class="quick-dot" aria-hidden="true" /></span>
+      <div class="grow col left"><strong>Instalar o app na tela de início</strong><span class="muted small">Assim ele abre em tela cheia, igual a um app.</span></div>
+      <${Icon} d=${P.right} />
+    </button>` : null}
+  </${Sheet}>`;
+}
+
+// "Marcar pago" pelo atalho: escolhe o atendimento (hoje e dias anteriores que ainda não foram pagos)
+function PickPaySheet({ data, open, close, go }) {
+  const T = today();
+  const list = data.appts.filter((a) => !a.paid && a.day <= T && a.day >= addD(T, -30))
+    .sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+  const svcOf = (a) => (a.services || []).join(' + ');
+  return html`<${Sheet} title="Quem pagou?" onClose=${close}>
+    ${list.length === 0 ? html`<p class="muted small">Nenhum atendimento de hoje ou dos últimos dias esperando pagamento.</p>
+      <button class="btn ghost" onClick=${() => go('agenda')}>Ver agenda</button>` : html`<span class="muted small">Atendimentos de hoje e dos últimos dias que ainda não foram pagos.</span>
+      <div class="stack">${list.map((a) => html`<button class="line plain" onClick=${() => open({ type: 'pay', id: a.id })}>
+        <div class="grow col left"><strong>${apptName(data, a)}</strong><span class="muted small">${a.day === T ? 'Hoje' : a.day === addD(T, -1) ? 'Ontem' : a.day.slice(8) + '/' + a.day.slice(5, 7)} · ${a.time}${svcOf(a) ? ' · ' + svcOf(a) : ''}</span></div>
+        <strong>${money(a.price)}</strong>
+      </button>`)}</div>`}
+  </${Sheet}>`;
 }
 
 function leadMsgSheet(ctx, l) {
@@ -920,7 +965,7 @@ function Caixa(ctx) {
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
   const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
   const toReceive = weekOpen.reduce((t, a) => t + (a.price || 0), 0);
-  const [showWeek, setShowWeek] = useState(false);
+  const [showWeek, setShowWeek] = useState(ctx.hint === 'receber');
   const nowT = new Date().toTimeString().slice(0, 5);
   const [per, setPer] = useState('week');
   const [rng, setRng] = useState({ from: wk0, to: wk1 });
@@ -1320,7 +1365,7 @@ function ImportSheet({ data, close, update, toast, go }) {
   </${Sheet}>`;
 }
 
-function InstallSheet({ close }) {
+function InstallSheet({ close, update, data }) {
   return html`<${Sheet} title="Instalar no iPhone" onClose=${close}>
     ${isIOS() ? null : html`<p class="muted small">No Android: abra o menu do Chrome (três pontinhos) e toque em "Instalar app" ou "Adicionar à tela inicial".</p>`}
     <ol class="steps">
@@ -1330,6 +1375,7 @@ function InstallSheet({ close }) {
       <li>Toque em <strong>Adicionar</strong>. O ícone aparece junto com os outros apps.</li>
     </ol>
     <p class="muted small">Depois disso, abra sempre pelo ícone. Os dados ficam salvos na sua conta.</p>
+    ${data && !data.settings.installHidden ? html`<button class="link small self-start" onClick=${() => { update((n) => { n.settings.installHidden = true; }); close(); }}>Não mostrar mais este atalho</button>` : null}
   </${Sheet}>`;
 }
 
