@@ -51,7 +51,10 @@ a { color: var(--accent); }
 .small-av { width: 40px; height: 40px; flex-basis: 40px; font-size: 14px; background: var(--tint); color: var(--accent); }
 .dot-off { position: absolute; right: 0; top: 0; width: 12px; height: 12px; border-radius: 6px; background: #E0A100; border: 2px solid var(--bg); }
 .offline { margin: 0 16px 6px; padding: 8px 12px; border-radius: 10px; background: #FDF0DC; color: var(--amber); font-size: 13px; }
+.offline.expired { display: block; border: none; text-align: left; font: inherit; font-size: 13px; color: var(--amber); width: calc(100% - 32px); }
 .content { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 4px 16px 24px; display: flex; flex-direction: column; gap: 14px; }
+/* nada dentro da tela encolhe quando a lista é comprida (senão a fileira de filtros some) */
+.content > * { flex-shrink: 0; }
 .tabs { flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); background: #fff; padding: 6px 4px calc(6px + var(--sb)); }
 .tab { background: none; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0; min-height: 50px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .tab.on { color: var(--accent); }

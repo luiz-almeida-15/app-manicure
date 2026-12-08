@@ -21,6 +21,7 @@ function errText(j, fallback) {
     'Password should be at least 6 characters.': 'A senha precisa ter pelo menos 6 caracteres.'
   };
   if (map[m]) return map[m];
+  if (/refresh token|jwt expired|session.*(expired|not found)/i.test(m)) return 'Sua sessão expirou. Entre de novo com seu e-mail e senha.';
   if (/rate limit/i.test(m)) return 'Muitas tentativas seguidas. Espere alguns minutos e tente de novo.';
   if (/at least 6/i.test(m)) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (/invalid.*email|email.*invalid/i.test(m)) return 'Esse e-mail não parece válido.';
@@ -53,6 +54,9 @@ function keepSession(j) {
   return session;
 }
 
+// Estava logada e perdeu a sessão (o login venceu): o app precisa pedir para entrar de novo
+export const sessionLost = () => CLOUD && !session;
+
 export function currentUser() {
   if (!CLOUD) return LOCAL_USER;
   return session ? session.user : null;
@@ -66,7 +70,7 @@ async function token() {
     refreshing = call('/auth/v1/token?grant_type=refresh_token', {
       method: 'POST', headers: hdr(), body: JSON.stringify({ refresh_token: session.refresh_token })
     }).then((j) => { keepSession(j); return session.access_token; })
-      .catch((e) => { if (e.status === 400 || e.status === 401) { signOutLocal(); } throw e; })
+      .catch((e) => { if (e.status === 400 || e.status === 401) { signOutLocal(); emit('expired'); } throw e; })
       .finally(() => { refreshing = null; });
   }
   return refreshing;
@@ -169,8 +173,9 @@ export async function flush() {
     });
     if (pending && pending.data === data) { pending = null; localStorage.removeItem(dirtyKey(uid)); emit('saved'); }
   } catch (e) {
-    emit('offline');
     clearTimeout(timer);
+    if (!session) { emit('expired'); return; } // sem login não adianta tentar: os dados ficam marcados e sobem quando ela entrar de novo
+    emit('offline');
     timer = setTimeout(flush, 15000);
   }
 }

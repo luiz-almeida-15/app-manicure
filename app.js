@@ -195,7 +195,7 @@ function Main({ user, data, setData, onSignOut }) {
   const [hint, setHint] = useState(null); // pedido de um atalho para a tela aberta (ex.: abrir "A receber" no Caixa)
   const [sheet, setSheet] = useState(null);
   const [toastText, setToast] = useState(null);
-  const [sync, setSync] = useState('saved');
+  const [sync, setSync] = useState(() => (S.sessionLost() ? 'expired' : 'saved'));
   const [day, setDay] = useState(today());
   const tt = useRef(null);
   const mainRef = useRef(null);
@@ -237,9 +237,10 @@ function Main({ user, data, setData, onSignOut }) {
         ${screen === 'servicos' ? html`<button class="back" onClick=${() => go('inicio')}><${Icon} d=${P.left} size=${16} /> Voltar</button>` : html`<span class="muted small">${longToday()}</span>`}
         <h1>${titles[screen]}</h1>
       </div>
-      <button class="avatar" aria-label="Menu" onClick=${() => open({ type: 'menu' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' ? html`<span class="dot-off" aria-hidden="true" />` : menuHot(data) ? html`<span class="dot-new" aria-hidden="true" />` : null}</button>
+      <button class="avatar" aria-label="Menu" onClick=${() => open({ type: 'menu' })}>${initials(data.profile.name || user.email || 'Eu')}${sync === 'offline' || sync === 'expired' ? html`<span class="dot-off" aria-hidden="true" />` : menuHot(data) ? html`<span class="dot-new" aria-hidden="true" />` : null}</button>
     </header>
     ${sync === 'offline' ? html`<div class="offline">Sem internet: o que você fizer fica salvo no aparelho e sobe quando a conexão voltar.</div>` : null}
+    ${sync === 'expired' ? html`<button class="offline expired" onClick=${onSignOut}>Sua sessão expirou e os dados não estão subindo para a nuvem. <u>Toque aqui para entrar de novo</u>: nada do que você fez se perde.</button>` : null}
     <main ref=${mainRef} class="content">
       ${screen === 'inicio' ? html`<${Inicio} ...${ctx} />` : null}
       ${screen === 'agenda' ? html`<${Agenda} ...${ctx} />` : null}
@@ -414,6 +415,8 @@ function apptStatus(a) {
   return a.confirmed ? ['Confirmado', '#E3F4EA', '#0F6B3A'] : ['A confirmar', '#FDF0DC', '#8A5300'];
 }
 
+const markConfirmed = (update, id) => update((n) => { const x = n.appts.find((y) => y.id === id); if (x && !x.paid) x.confirmed = true; });
+
 function ApptRow({ a, ctx, compact }) {
   const { data, open, update } = ctx;
   const vals = () => apptVals(name, a.day, a.time, svc, a.price);
@@ -422,8 +425,8 @@ function ApptRow({ a, ctx, compact }) {
   const svc = (a.services || []).join(' + ');
   const [st, bg, fg] = apptStatus(a);
   const confirm = () => {
-    update((n) => { const x = n.appts.find((y) => y.id === a.id); if (x) x.confirmed = true; });
-    open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, vals()) });
+    // só fica "Confirmado" quando ela abre o WhatsApp (ou copia o texto), não ao abrir a mensagem
+    open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, vals()), onSent: () => markConfirmed(update, a.id) });
   };
   return html`<article class=${compact ? 'appt compact' : 'card appt'}>
     <div class="row gap12 start">
@@ -526,7 +529,7 @@ function NewApptSheet(ctx) {
   const { data, s, open, close, update, toast, setDay, go } = ctx;
   const [st, setSt] = useState(() => ({
     person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', manual: null, confirm: true,
-    newName: '', newPhone: '', ...(s.keep || {})
+    newName: '', newPhone: '', ...(s.keep || {}), ...(s.day ? { day: s.day } : {})
   }));
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
@@ -549,6 +552,7 @@ function NewApptSheet(ctx) {
     if (missing) return;
     const svc = st.services.join(' + ');
     let clientId = null, leadId = null, name = who.name, phone = who.phone || '';
+    const apptId = uid();
     update((n) => {
       if (isNew) {
         const c = { id: uid(), name, phone: st.newPhone, origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, createdAt: T };
@@ -557,14 +561,14 @@ function NewApptSheet(ctx) {
       else {
         leadId = st.person.slice(2);
         const l = n.leads.find((x) => x.id === leadId);
-        if (l) { l.stage = 1; l.note = 'Agendou para ' + dayLabel(st.day); l.ret = ''; }
+        if (l) { l.stage = 1; l.ret = ''; }
       }
-      n.appts.push({ id: uid(), day: st.day, time, dur: dur || 30, clientId, leadId, name, services: st.services.slice(), price, confirmed: false, paid: false, createdAt: new Date().toISOString() });
+      n.appts.push({ id: apptId, day: st.day, time, dur: dur || 30, clientId, leadId, name, services: st.services.slice(), price, confirmed: false, paid: false, createdAt: new Date().toISOString() });
     });
     setDay(st.day);
     if (leadId) toast(first(name) + ' foi para Agendou.');
     else toast('Horário marcado para ' + dayLabel(st.day) + ' às ' + time + '.');
-    if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)) });
+    if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)), onSent: () => markConfirmed(update, apptId) });
     else close();
   };
 
@@ -608,7 +612,7 @@ function NewApptSheet(ctx) {
 // ---------- Remarcar ----------
 function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
   const a = data.appts.find((x) => x.id === s.id);
-  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', manual: null, notify: true, ...(s.keep || {}) });
+  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', manual: null, notify: true, ...(s.keep || {}), ...(s.day ? { day: s.day } : {}) });
   if (!a) return null;
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const T = today();
@@ -724,7 +728,7 @@ function MsgSheet({ s, close, data, open }) {
   };
   return html`<${Sheet} title=${s.title} onClose=${close} footer=${html`
       <a class=${'btn ' + (ig ? 'black' : 'green-solid')} href=${link} target="_blank" rel="noopener" onClick=${go}><${Icon} d=${ig ? P.ig : P.wa} /> ${ig ? 'Copiar e abrir o Instagram' : 'Abrir no WhatsApp'}</a>
-      <button class="btn ghost" onClick=${async () => { try { await navigator.clipboard.writeText(text); setCopied(true); } catch (e) { setCopied(false); } }}>${copied ? 'Copiado!' : 'Só copiar o texto'}</button>`}>
+      <button class="btn ghost" onClick=${async () => { try { await navigator.clipboard.writeText(text); setCopied(true); if (s.onSent && !copied) s.onSent(); } catch (e) { setCopied(false); } }}>${copied ? 'Copiado!' : 'Só copiar o texto'}</button>`}>
     <span class="muted small">Para: <strong>${s.to}</strong>${s.phone ? ' · ' + s.phone : ''}${ig ? ' · ' + s.handle : ''}</span>
     <textarea class="msg" rows="7" aria-label="Mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
     ${s.key ? html`<button class="link small self-start" onClick=${() => open({ type: 'msgEdit', key: s.key, back: s })}>Mudar o texto padrão desta mensagem</button>` : null}
@@ -757,6 +761,10 @@ function Leads(ctx) {
   const list = data.leads.filter((l) => (filter === 'ativos' ? l.stage < 2 : l.stage === filter))
     .sort((a, b) => (a.stage - b.stage) || ((a.ret || '9') < (b.ret || '9') ? -1 : 1));
   const T = today();
+  // próximo horário de cada lead que agendou (mostrado no card, sem mexer na observação)
+  const booked = {};
+  data.appts.filter((a) => a.leadId).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1))
+    .forEach((a) => { if (!booked[a.leadId] || (booked[a.leadId].day < T && a.day >= T)) booked[a.leadId] = a; });
   return html`
     <section class="card funnel">
       ${STAGES.map((st, i) => html`<div class="col center-x"><strong class="big" style=${{ color: st.fg }}>${counts[i]}</strong><span class="small">${st.label}</span></div>`)}
@@ -777,6 +785,7 @@ function Leads(ctx) {
           <span class="badge" style=${{ background: st.bg, color: st.fg }}>${st.label}</span>
         </div>
         ${l.note ? html`<p class="small note">${l.note}</p>` : null}
+        ${l.stage === 1 && booked[l.id] ? html`<span class="small muted">Horário: ${dayLabel(booked[l.id].day)} às ${booked[l.id].time}</span>` : null}
         ${l.stage === 0 ? html`<span class=${'small ' + (late ? 'amber' : 'muted')}>${l.ret ? (late ? 'Retornar hoje' : 'Retornar ' + dayLabel(l.ret)) : ''}</span>` : null}
         <div class="row gap wrap">
           <button class=${'btn small ' + (ig ? 'black' : 'green-solid')} onClick=${() => open(leadMsgSheet(ctx, l))}><${Icon} d=${ig ? P.ig : P.wa} size=${16} /> ${ig ? 'Instagram' : 'WhatsApp'}</button>
@@ -1140,6 +1149,7 @@ function Servicos({ data, update, open }) {
 function ServiceForm({ data, s, close, update, toast }) {
   const x = s.id ? data.services.find((v) => v.id === s.id) : null;
   const [f, setF] = useState(() => x ? { name: x.name, price: fmt2(x.price), dur: String(x.dur) } : { name: '', price: '', dur: '60' });
+  const [ask, setAsk] = useState(false);
   const set = (p) => setF((v) => ({ ...v, ...p }));
   const save = (e) => {
     e.preventDefault();
@@ -1165,7 +1175,7 @@ function ServiceForm({ data, s, close, update, toast }) {
       </div>
       <div class="pills">${[30, 45, 60, 90, 120].map((m) => html`<button type="button" key=${m} class=${'pill small' + (f.dur === String(m) ? ' on' : '')} onClick=${() => set({ dur: String(m) })}>${m < 60 ? m + ' min' : (m / 60 | 0) + 'h' + (m % 60 ? m % 60 : '')}</button>`)}</div>
       <button class="btn primary">Salvar</button>
-      ${x ? html`<button type="button" class="btn danger-ghost" onClick=${() => { update((n) => { n.services = n.services.filter((y) => y.id !== x.id); }); toast('Serviço excluído.'); close(); }}>Excluir serviço</button>` : null}
+      ${x ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir serviço</button>` : html`<div class="card tint"><strong>Excluir ${x.name}?</strong><span class="small">Os atendimentos que já usaram este serviço continuam no caixa.</span><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.services = n.services.filter((y) => y.id !== x.id); }); toast('Serviço excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
   </${Sheet}>`;
 }
@@ -1177,7 +1187,7 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
   const dep = data.settings.deposit;
   return html`<${Sheet} title="Minha conta" onClose=${close}>
     <${Field} label="Seu nome"><input value=${data.profile.name} onInput=${(e) => update((n) => { n.profile.name = e.target.value; })} /></${Field}>
-    ${S.CLOUD ? html`<p class="muted small">Entrou como ${user.email}. ${sync === 'offline' ? 'Sem internet agora: os dados sobem quando a conexão voltar.' : sync === 'saving' ? 'Salvando…' : 'Tudo salvo na nuvem.'}</p>` : html`<p class="notice small">Modo de teste: os dados ficam só neste aparelho.</p>`}
+    ${S.CLOUD ? html`<p class="muted small">Entrou como ${user.email}. ${sync === 'expired' ? 'A sessão expirou: saia e entre de novo para voltar a salvar na nuvem.' : sync === 'offline' ? 'Sem internet agora: os dados sobem quando a conexão voltar.' : sync === 'saving' ? 'Salvando…' : 'Tudo salvo na nuvem.'}</p>` : html`<p class="notice small">Modo de teste: os dados ficam só neste aparelho.</p>`}
     <div class="section">
       <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
       ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${fmt2(num(dep.value))} onChange=${(e) => update((n) => { n.settings.deposit.value = num(e.target.value); })} /></div></${Field}>` : null}

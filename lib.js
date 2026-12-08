@@ -34,8 +34,11 @@ export function money(n) {
   return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d;
 }
 export function num(v) {
-  const t = String(v ?? '').replace(/[^\d.,-]/g, '').trim();
-  return parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t) || 0;
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  let t = String(v ?? '').replace(/[^\d.,-]/g, '').trim();
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); // 1.234,56
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); // 1.500 = mil e quinhentos
+  return parseFloat(t) || 0;
 }
 export const fmt2 = (n) => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
 
