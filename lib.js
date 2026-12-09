@@ -99,13 +99,13 @@ export function apptPhone(data, a) {
 }
 
 // Horários livres num dia, considerando a duração e o expediente
-export function freeTimes(data, day, len, ignoreId) {
+export function freeTimes(data, day, len, ignoreId, all) {
   const busy = data.appts.filter((a) => a.day === day && a.id !== ignoreId).map((a) => [toMin(a.time), toMin(a.time) + (a.dur || 30)]);
   const start = toMin(data.settings.start || '08:00');
   const end = toMin(data.settings.end || '19:00');
   const out = [];
   let from = start;
-  if (day === today()) { const n = new Date(); from = Math.max(start, Math.ceil((n.getHours() * 60 + n.getMinutes()) / 30) * 30); }
+  if (day === today() && !all) { const n = new Date(); from = Math.max(start, Math.ceil((n.getHours() * 60 + n.getMinutes()) / 30) * 30); }
   for (let m = from; m + len <= end; m += 30) {
     if (!busy.some(([b, e]) => m < e && m + len > b)) out.push(toT(m));
   }
@@ -113,14 +113,14 @@ export function freeTimes(data, day, len, ignoreId) {
 }
 
 // Aviso para horário digitado à mão (não bloqueia, só avisa)
-export function timeWarning(data, day, time, len, ignoreId) {
+export function timeWarning(data, day, time, len, ignoreId, past) {
   if (!/^\d\d:\d\d$/.test(time || '')) return '';
   const m = toMin(time);
   const hit = data.appts.find((a) => a.day === day && a.id !== ignoreId && m < toMin(a.time) + (a.dur || 30) && m + len > toMin(a.time));
   if (hit) return 'Bate com ' + apptName(data, hit).split(' ')[0] + ' às ' + hit.time + '.';
   const start = data.settings.start || '08:00', end = data.settings.end || '19:00';
   if (m < toMin(start) || m + len > toMin(end)) return 'Fora do seu horário de atendimento (' + start + ' às ' + end + ').';
-  if (day === today()) { const n = new Date(); if (m < n.getHours() * 60 + n.getMinutes()) return 'Esse horário já passou hoje.'; }
+  if (day === today() && !past) { const n = new Date(); if (m < n.getHours() * 60 + n.getMinutes()) return 'Esse horário já passou hoje.'; }
   return '';
 }
 
