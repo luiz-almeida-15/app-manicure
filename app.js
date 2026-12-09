@@ -45,9 +45,9 @@ const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size
 const Pill = ({ on, onClick, children, small }) => html`<button type="button" class=${'pill' + (on ? ' on' : '') + (small ? ' small' : '')} aria-pressed=${on ? 'true' : 'false'} onClick=${onClick}>${children}</button>`;
 
 // Horários livres + "Outro horário" (digitado à mão, só avisa se bater)
-function TimePick({ data, day, len, ignoreId, times, st, set, empty }) {
+function TimePick({ data, day, len, ignoreId, times, st, set, empty, past }) {
   const manual = st.manual != null;
-  const warn = manual ? timeWarning(data, day, st.manual, len, ignoreId) : '';
+  const warn = manual ? timeWarning(data, day, st.manual, len, ignoreId, past) : '';
   return html`<div class="pills">
       ${times.map((t) => html`<${Pill} small on=${!manual && st.time === t} onClick=${() => set({ time: t, manual: null })}>${t}</${Pill}>`)}
       <${Pill} small on=${manual} onClick=${() => set({ manual: manual ? null : (st.time || '') })}>Outro horário</${Pill}>
@@ -502,7 +502,7 @@ function Agenda(ctx) {
       <strong>${day === T ? 'Hoje, ' : ''}${dayLabel(day)}</strong>
       ${day !== T ? html`<button class="link" onClick=${() => setDay(T)}>Voltar para hoje</button>` : list.length ? html`<span class="muted small">${money(dayTotal)} no dia</span>` : null}
     </div>
-    <button class="btn primary" onClick=${() => open({ type: 'newAppt', day: day < T ? T : day })}><${Icon} d=${P.plus} /> Novo horário</button>
+    <button class="btn primary" onClick=${() => open({ type: 'newAppt', day })}><${Icon} d=${P.plus} /> Novo horário</button>
     ${list.length === 0 ? html`<p class="empty">Nenhum horário marcado neste dia.</p>` : null}
     ${list.map((a) => html`<${ApptRow} key=${a.id} a=${a} ctx=${ctx} />`)}`;
 }
@@ -531,27 +531,36 @@ function CalSheet({ data, s, open, close, setDay }) {
       ${Array.from({ length: dim }).map((_, i) => {
         const id = y + '-' + String(m).padStart(2, '0') + '-' + String(i + 1).padStart(2, '0');
         const n = data.appts.filter((a) => a.day === id).length;
-        const blocked = s.mode !== 'agenda' && id < T;
+        const blocked = s.mode === 'remarcar' && id < T;
         return html`<button class=${'cday' + (id === selected ? ' on' : '') + (id === T ? ' today' : '')} disabled=${blocked} onClick=${() => pick(id)}><span>${i + 1}</span><span class="tiny">${n || ''}</span></button>`;
       })}
     </div>
-    <p class="muted small">${s.mode === 'agenda' ? 'O número embaixo do dia mostra quantos horários tem.' : 'Dias que já passaram ficam apagados.'}</p>
+    <p class="muted small">${s.mode === 'agenda' ? 'O número embaixo do dia mostra quantos horários tem.' : s.mode === 'novo' ? 'Pode escolher um dia que já passou para lançar um atendimento já feito e pago.' : 'Dias que já passaram ficam apagados.'}</p>
   </${Sheet}>`;
 }
 
 // ---------- Novo horário ----------
 function NewApptSheet(ctx) {
-  const { data, s, open, close, update, toast, setDay, go } = ctx;
+  const { data, s, open, close, update, toast, setDay, go, leadToClient } = ctx;
   const [st, setSt] = useState(() => ({
     person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', manual: null, confirm: true,
-    newName: '', newPhone: '', ...(s.keep || {}), ...(s.day ? { day: s.day } : {})
+    newName: '', newPhone: '', done: null, pays: null, total: '', ...(s.keep || {}), ...(s.day ? { day: s.day } : {})
   }));
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
   const dur = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].dur : 0), 0);
   const price = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0);
-  const times = freeTimes(data, st.day, dur || 30);
+  const T = today();
+  const nowT = new Date().toTimeString().slice(0, 5);
+  // dia que já passou (ou hoje, horário que já passou): vira lançamento de atendimento feito e pago
+  const pastDay = st.day < T;
+  const times = freeTimes(data, st.day, dur || 30, null, pastDay || st.done === true);
   const time = st.manual != null ? (/^\d\d:\d\d$/.test(st.manual) ? st.manual : '') : times.includes(st.time) ? st.time : '';
+  const isPast = pastDay || (st.day === T && !!time && time <= nowT);
+  const done = (pastDay || st.day === T) && (st.done != null ? st.done : isPast);
+  const prev = useMemo(() => lastMethod(data, st.person.startsWith('c:') ? st.person.slice(2) : null), [st.person]);
+  const pays = st.pays || [{ method: prev || 'Pix', value: '' }];
+  const pm = payMath(pays, st.total !== '' ? num(st.total) : price);
   const people = data.clients.map((c) => ({ key: 'c:' + c.id, label: c.name, name: c.name, phone: c.phone }))
     .concat(data.leads.filter((l) => l.stage < 2).map((l) => ({ key: 'l:' + l.id, label: l.name + ' (lead)', name: l.name, phone: l.phone, interest: l.interest })))
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -562,8 +571,7 @@ function NewApptSheet(ctx) {
   const pk = st.newPhone.replace(/\D/g, '').slice(-8);
   const same = isNew && pk.length === 8 ? data.clients.find((c) => (c.phone || '').replace(/\D/g, '').slice(-8) === pk) : null;
   const who = isNew ? (st.newName.trim() ? { name: st.newName.trim(), phone: st.newPhone } : null) : people.find((p) => p.key === st.person);
-  const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? (st.manual != null ? 'Digite o horário.' : 'Escolha um horário.') : '';
-  const T = today();
+  const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? (st.manual != null ? 'Digite o horário.' : 'Escolha um horário.') : (done && pm.rest < 0) ? 'Os valores passam do total.' : done && st.day === T && time > nowT ? 'Esse horário ainda não chegou. Desligue "Já atendi e ela pagou".' : '';
   const keepBack = { type: 'newAppt', keep: { ...st, time } };
 
   const save = () => {
@@ -571,9 +579,10 @@ function NewApptSheet(ctx) {
     const svc = st.services.join(' + ');
     let clientId = null, leadId = null, name = who.name, phone = who.phone || '';
     const apptId = uid();
+    const total = done ? pm.total : price;
     update((n) => {
       if (isNew) {
-        const c = { id: uid(), name, phone: st.newPhone, origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, createdAt: T };
+        const c = { id: uid(), name, phone: st.newPhone, origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, createdAt: done && st.day < T ? st.day : T };
         n.clients.push(c); clientId = c.id;
       } else if (st.person.startsWith('c:')) clientId = st.person.slice(2);
       else {
@@ -581,9 +590,16 @@ function NewApptSheet(ctx) {
         const l = n.leads.find((x) => x.id === leadId);
         if (l) { l.stage = 1; l.ret = ''; }
       }
-      n.appts.push({ id: apptId, day: st.day, time, dur: dur || 30, clientId, leadId, name, services: st.services.slice(), price, confirmed: false, paid: false, createdAt: new Date().toISOString() });
+      const a = { id: apptId, day: st.day, time, dur: dur || 30, clientId, leadId, name, services: st.services.slice(), price: total, confirmed: false, paid: false, createdAt: new Date().toISOString() };
+      if (done) {
+        // atendimento que já aconteceu: entra pago no Caixa, na ficha e nos selos, sem mensagem
+        Object.assign(a, { paid: true, confirmed: true, past: true, paidAt: new Date(st.day + 'T' + time + ':00').toISOString(), items: splitItems(st.services, svcBy, total), pays: payList(pays, pm) });
+        if (leadId) { const c = leadToClient(n, leadId); if (c) { a.clientId = clientId = c.id; if (st.day < (c.createdAt || T)) c.createdAt = st.day; } }
+      }
+      n.appts.push(a);
     });
     setDay(st.day);
+    if (done) { toast('Atendimento de ' + first(name) + ' lançado: ' + money(total) + ' em ' + dayLabel(st.day) + '.'); close(); return; }
     if (leadId) toast(first(name) + ' foi para Agendou.');
     else toast('Horário marcado para ' + dayLabel(st.day) + ' às ' + time + '.');
     if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)), onSent: () => markConfirmed(update, apptId) });
@@ -592,7 +608,7 @@ function NewApptSheet(ctx) {
 
   return html`<${Sheet} title="Novo horário" onClose=${close} footer=${html`
       ${missing ? html`<span class="muted small center-t">${missing}</span>` : null}
-      <button class="btn primary" disabled=${!!missing} onClick=${save}>${time ? 'Marcar ' + dayLabel(st.day) + ' às ' + time : 'Marcar horário'}</button>`}>
+      <button class="btn primary" disabled=${!!missing} onClick=${save}>${done ? (time ? 'Lançar ' + money(pm.total) + ' · ' + dayLabel(st.day) + ' às ' + time : 'Lançar atendimento') : time ? 'Marcar ' + dayLabel(st.day) + ' às ' + time : 'Marcar horário'}</button>`}>
     <div class="section">
       <h3>Para quem?</h3>
       <div class="search"><${Icon} d=${P.search} size=${16} /><input type="search" placeholder="Buscar cliente ou lead" value=${st.query} onInput=${(e) => set({ query: e.target.value })} /></div>
@@ -616,15 +632,20 @@ function NewApptSheet(ctx) {
       <h3>Dia</h3>
       <div class="week">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const id = addD(T, i); return html`<button class=${'wday' + (st.day === id ? ' on' : '')} onClick=${() => set({ day: id })}><span class="small">${i === 0 ? 'Hoje' : WDS[pd(id).getDay()]}</span><strong>${pd(id).getDate()}</strong></button>`; })}</div>
       <div class="row between"><span class="muted small">Dia escolhido: ${dayLabel(st.day)}</span><button class="link small" onClick=${() => open({ type: 'cal', mode: 'novo', month: st.day.slice(0, 7), selected: st.day, back: keepBack })}>Outra data</button></div>
+      ${!pastDay ? html`<span class="muted tiny">Atendimento que já aconteceu? Toque em Outra data e escolha o dia que passou.</span>` : null}
     </div>
     <div class="section">
-      <h3>Horários livres</h3>
-      <${TimePick} data=${data} day=${st.day} len=${dur || 30} times=${times} st=${st} set=${set} empty="Sem horário livre neste dia para essa duração. Escolha outro dia ou toque em Outro horário." />
+      <h3>${pastDay ? 'Horário' : 'Horários livres'}</h3>
+      <${TimePick} data=${data} day=${st.day} len=${dur || 30} times=${times} st=${st} set=${set} past=${done} empty="Sem horário livre neste dia para essa duração. Escolha outro dia ou toque em Outro horário." />
     </div>
-    <div class="row between section">
+    ${pastDay || st.day === T ? html`<div class="row between section">
+      <div class="col"><strong>Já atendi e ela pagou</strong><span class="muted small">${pastDay ? 'Fica só como registro: entra no Caixa, na ficha e nos selos. Não manda mensagem.' : 'Use para lançar um atendimento de hoje que já aconteceu.'}</span></div>
+      <${Toggle} label="Já atendi e ela pagou" on=${done} onClick=${() => set({ done: !done })} />
+    </div>` : null}
+    ${done ? html`<${PayBox} data=${data} st=${{ pays, total: st.total }} set=${set} tableTotal=${price} prev=${prev} pm=${pm} />` : html`<div class="row between section">
       <div class="col"><strong>Mandar confirmação no WhatsApp</strong><span class="muted small">Abre a mensagem pronta para você enviar.</span></div>
       <${Toggle} label="Mandar confirmação" on=${st.confirm} onClick=${() => set({ confirm: !st.confirm })} />
-    </div>
+    </div>`}
   </${Sheet}>`;
 }
 
@@ -670,30 +691,18 @@ function PaySheet(ctx) {
   const { data, s, close, update, toast, leadToClient } = ctx;
   const a = data.appts.find((x) => x.id === s.id);
   const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
-  const prev = useMemo(() => {
-    if (!a || !a.clientId) return '';
-    const last = data.appts.filter((x) => x.paid && x.clientId === a.clientId && x.pays && x.pays[0]).sort((p, q) => (p.day < q.day ? 1 : -1))[0];
-    return last ? last.pays[0].method : '';
-  }, []);
+  const prev = useMemo(() => lastMethod(data, a && a.clientId), []);
   const [st, setSt] = useState(() => ({ services: (a.services || []).slice(), pays: [{ method: prev || 'Pix', value: '' }], total: '' }));
   if (!a) return null;
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const tableTotal = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0) || a.price || 0;
-  const total = st.total !== '' ? num(st.total) : tableTotal;
-  const amounts = st.pays.map((p, i) => (i < st.pays.length - 1 ? num(p.value) : 0));
-  const rest = total - amounts.reduce((t, v) => t + v, 0);
-  amounts[amounts.length - 1] = rest;
+  const pm = payMath(st.pays, st.total !== '' ? num(st.total) : tableTotal);
+  const { total, rest } = pm;
   const name = apptName(data, a);
   const toggleSvc = (n) => {
     const on = st.services.includes(n);
     if (on && st.services.length === 1) return;
     set({ services: on ? st.services.filter((x) => x !== n) : st.services.concat([n]), total: '' });
-  };
-  const toggleMethod = (m) => {
-    const on = st.pays.some((p) => p.method === m);
-    if (on) { if (st.pays.length > 1) set({ pays: st.pays.filter((p) => p.method !== m) }); return; }
-    const half = Math.round((rest / 2) * 100) / 100;
-    set({ pays: st.pays.map((p, i) => (i === st.pays.length - 1 ? { ...p, value: fmt2(half) } : p)).concat([{ method: m, value: '' }]) });
   };
   const confirm = () => {
     if (rest < 0) return;
@@ -705,8 +714,7 @@ function PaySheet(ctx) {
       x.paid = true; x.paidAt = new Date().toISOString();
       x.services = st.services.slice(); x.price = total; x.confirmed = true;
       x.items = splitItems(st.services, svcBy, total);
-      x.pays = st.pays.map((p, i) => ({ method: p.method, amount: Math.round(amounts[i] * 100) / 100 })).filter((p) => p.amount > 0);
-      if (!x.pays.length) x.pays = [{ method: st.pays[st.pays.length - 1].method, amount: 0 }];
+      x.pays = payList(st.pays, pm);
     });
     toast(became ? first(name) + ' fez o primeiro atendimento e virou cliente.' : 'Pagamento de ' + first(name) + ' registrado.');
     close();
@@ -716,7 +724,39 @@ function PaySheet(ctx) {
       <h3>O que ela fez</h3>
       <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => toggleSvc(x.name)}>${x.name}</${Pill}>`)}</div>
     </div>
-    <div class="row between section">
+    <${PayBox} data=${data} st=${st} set=${set} tableTotal=${tableTotal} prev=${prev} pm=${pm} />
+  </${Sheet}>`;
+}
+
+// Última forma de pagamento da cliente (já deixa marcada)
+function lastMethod(data, clientId) {
+  if (!clientId) return '';
+  const last = data.appts.filter((x) => x.paid && x.clientId === clientId && x.pays && x.pays[0]).sort((p, q) => (p.day < q.day ? 1 : -1))[0];
+  return last ? last.pays[0].method : '';
+}
+
+// Valores de cada forma de pagamento (a última fica com o que falta)
+function payMath(pays, total) {
+  const amounts = pays.map((p, i) => (i < pays.length - 1 ? num(p.value) : 0));
+  const rest = total - amounts.reduce((t, v) => t + v, 0);
+  amounts[amounts.length - 1] = rest;
+  return { total, amounts, rest };
+}
+function payList(pays, pm) {
+  const out = pays.map((p, i) => ({ method: p.method, amount: Math.round(pm.amounts[i] * 100) / 100 })).filter((p) => p.amount > 0);
+  return out.length ? out : [{ method: pays[pays.length - 1].method, amount: 0 }];
+}
+
+// Total + forma de pagamento (inclusive dividido). Usado em Marcar pago e no lançamento de atendimento passado.
+function PayBox({ st, set, tableTotal, prev, pm }) {
+  const { amounts, rest } = pm;
+  const toggleMethod = (m) => {
+    const on = st.pays.some((p) => p.method === m);
+    if (on) { if (st.pays.length > 1) set({ pays: st.pays.filter((p) => p.method !== m) }); return; }
+    const half = Math.round((rest / 2) * 100) / 100;
+    set({ pays: st.pays.map((p, i) => (i === st.pays.length - 1 ? { ...p, value: fmt2(half) } : p)).concat([{ method: m, value: '' }]) });
+  };
+  return html`<div class="row between section">
       <strong>Total</strong>
       <div class="money-in"><span>R$</span><input inputmode="decimal" aria-label="Total" value=${st.total !== '' ? st.total : fmt2(tableTotal)} onInput=${(e) => set({ total: e.target.value })} /></div>
     </div>
@@ -729,8 +769,7 @@ function PaySheet(ctx) {
         ${i < st.pays.length - 1 ? html`<div class="money-in"><span>R$</span><input inputmode="decimal" aria-label=${'Valor em ' + p.method} value=${p.value} onInput=${(e) => set({ pays: st.pays.map((q, j) => (j === i ? { ...q, value: e.target.value } : q)) })} /></div>` : html`<strong>${money(Math.max(0, amounts[i]))} <span class="muted small">(o que falta)</span></strong>`}
       </div>`)}</div>` : null}
       ${rest < 0 ? html`<p class="error">Os valores passam do total em ${money(-rest)}. Diminua algum.</p>` : null}
-    </div>
-  </${Sheet}>`;
+    </div>`;
 }
 
 // Divide o total pago entre os serviços, na proporção da tabela (com desconto, cada um fica com a sua parte)

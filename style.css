@@ -153,6 +153,8 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .error { color: #B3261E; font-size: 14px; }
 .notice { background: var(--tint); color: var(--accent-dark); padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.4; }
 .section { display: flex; flex-direction: column; gap: 8px; }
+.row.section { flex-direction: row; align-items: center; }
+.row.section > .col { flex: 1; min-width: 0; }
 .steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }
 .inline-ic { display: inline-flex; vertical-align: middle; color: #0A84FF; }
 
