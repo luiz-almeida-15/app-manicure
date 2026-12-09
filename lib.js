@@ -165,8 +165,9 @@ export function clientProfiles(data) {
     return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none };
   });
   const top = list.filter((x) => x.spent > 0).sort((a, b) => b.spent - a.spent).slice(0, 2).map((x) => x.id);
+  // VIP: entre as 2 que mais gastaram com pelo menos 3 atendimentos ou R$ 300 gastos, ou quem indicou 2 ou mais
   list.forEach((c) => {
-    c.badge = c.none ? 'Nova' : c.days > 30 ? 'Sumida' : (top.includes(c.id) && list.length >= 5) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
+    c.badge = c.none ? 'Nova' : c.days > 30 ? 'Sumida' : (top.includes(c.id) && (c.visits >= 3 || c.spent >= 300)) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
   });
   return list;
 }
