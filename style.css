@@ -217,3 +217,15 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .day-time { width: 48px; flex: 0 0 48px; font-variant-numeric: tabular-nums; }
 .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .head-tap > .muted { white-space: nowrap; }
+
+/* primeiros passos (conta nova) */
+.onb { align-items: flex-start; }
+.onb-steps { display: flex; gap: 6px; }
+.onb-dot { flex: 1; height: 5px; border-radius: 3px; background: var(--line2); }
+.onb-dot.on { background: var(--accent); }
+.onb-svc { gap: 8px; padding: 12px; }
+.onb-svc.off { background: transparent; }
+.onb-svc.off strong { color: var(--muted); text-decoration: line-through; }
+.onb-svc input:not([type]), .onb-name { min-height: 44px; }
+.onb-name { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 12px; padding: 8px 12px; background: #fff; }
+.danger-link { color: #B3261E; align-self: center; }

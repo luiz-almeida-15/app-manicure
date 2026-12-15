@@ -75,7 +75,7 @@ export function emptyData(name) {
   return {
     v: 1,
     profile: { name: name || '' },
-    settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false },
+    settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false, onboarded: false },
     services: DEFAULT_SERVICES.map((s) => ({ ...s, id: uid() })),
     clients: [], leads: [], appts: [], purchases: []
   };
