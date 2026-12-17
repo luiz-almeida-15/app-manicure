@@ -545,10 +545,9 @@ function DayGrid({ ctx, list }) {
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const st = toMin(data.settings.start || '08:00'), en = toMin(data.settings.end || '19:00');
-  let from = Math.floor(st / 60) * 60, to = Math.ceil(en / 60) * 60;
-  list.forEach((a) => { const b = toMin(a.time); from = Math.min(from, Math.floor(b / 60) * 60); to = Math.max(to, Math.ceil((b + (a.dur || 30)) / 60) * 60); });
-  if (to <= from) to = from + 60;
-  const y = (m) => ((m - from) / 60) * HOUR_PX;
+  // a grade mostra o dia inteiro, de 0h a 24h (abre rolada perto do horário certo)
+  let from = 0, to = 24 * 60;
+    const y = (m) => ((m - from) / 60) * HOUR_PX;
   // horários que se sobrepõem dividem a largura
   const items = list.map((a) => ({ a, b: toMin(a.time), e: toMin(a.time) + (a.dur || 30), col: 0, cols: 1 }));
   let group = [], gEnd = -1;
@@ -579,13 +578,13 @@ function DayGrid({ ctx, list }) {
   const hours = [];
   for (let m = from; m <= to; m += 60) hours.push(m);
   return html`<div class="daygrid" ref=${ref} style=${{ height: y(to) + 'px' }}>
-    ${hours.map((m) => html`<div class="dg-hour" style=${{ top: y(m) + 'px' }}><span>${toT(m)}</span></div>`)}
+    ${hours.map((m) => html`<div class="dg-hour" style=${{ top: y(m) + 'px' }}><span>${toT(m % 1440)}</span></div>`)}
     ${(st > from || en < to) ? html`
       ${st > from ? html`<div class="dg-off" style=${{ top: 0, height: y(st) + 'px' }} />` : null}
       ${en < to ? html`<div class="dg-off" style=${{ top: y(en) + 'px', height: (y(to) - y(en)) + 'px' }} />` : null}` : null}
     <div class="dg-area" onClick=${tapFree} aria-label="Toque num espaço livre para marcar">
       ${items.map(({ a, b, e, col, cols }) => {
-        const h = Math.max(y(e) - y(b) - 3, 26);
+        const h = Math.max(Math.min(y(e), y(to)) - y(b) - 3, 26);
         const short = h < 44;
         const late = !a.paid && (a.day < T || (a.day === T && e <= nowMin));
         const cls = 'dg-ev' + (a.paid ? ' paid' : late ? ' due' : a.confirmed ? ' conf' : '') + (short ? ' short' : '');
