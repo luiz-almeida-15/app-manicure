@@ -333,9 +333,10 @@ export function applyImport(n, cands, batch) {
   let created = 0, updated = 0;
   for (const c of cands) {
     if (!c.on || c.skip) continue;
-    // só quem mandou a última mensagem (está esperando resposta) entra em "Retornar hoje"; as outras ficam para daqui a 3 dias
-    const later = addD(T, 3);
-    const ret = c.waiting ? T : !c.lastDay ? later : (addD(c.lastDay, 3) > later ? addD(c.lastDay, 3) : later);
+    // só quem mandou a última mensagem (está esperando resposta) entra em "Retornar hoje";
+    // conversa recente (até 30 dias) fica para daqui a 3 dias; conversa antiga e contato do .vcf ficam sem data
+    // (assim uma importação grande não enche o Início de "retornar hoje" três dias depois)
+    const ret = c.waiting ? T : c.lastDay && c.lastDay >= addD(T, -30) ? addD(T, 3) : '';
     if (c.exists === 'lead') {
       const l = n.leads.find((x) => x.id === c.existingId);
       if (!l) continue;
