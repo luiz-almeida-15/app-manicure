@@ -31,7 +31,8 @@ export const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').to
 
 export function money(n) {
   const [i, d] = Math.abs(n || 0).toFixed(2).split('.');
-  return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d;
+  // valor redondo aparece sem ",00" (R$ 120); com centavos continua completo (R$ 186,50)
+  return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d === '00' ? '' : ',' + d);
 }
 export function num(v) {
   if (typeof v === 'number') return isFinite(v) ? v : 0;

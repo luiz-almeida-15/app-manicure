@@ -9,7 +9,7 @@ import {
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 
-const ACCENT = '#A3285F';
+const ACCENT = '#B23A64';
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -315,7 +315,7 @@ function Inicio(ctx) {
       ${rest.length ? html`<div class="day-list">${rest.map((a) => html`<button class="day-line" onClick=${() => open({ type: 'appt', id: a.id })}>
         <strong class="day-time">${a.time}</strong>
         <span class="grow col left"><span class="ell">${apptName(data, a)}</span><span class="muted tiny ell">${(a.services || []).join(' + ')}</span></span>
-        <span class=${'tiny ' + (a.paid ? 'green' : toMin(a.time) + (a.dur || 30) <= nowMin ? 'amber' : 'muted')}>${a.paid ? 'Pago' : toMin(a.time) + (a.dur || 30) <= nowMin ? 'A receber' : money(a.price)}</span>
+        ${a.paid ? html`<span class="badge" style=${{ background: '#E3F4EA', color: '#0F6B3A' }}>Pago</span>` : toMin(a.time) + (a.dur || 30) <= nowMin ? html`<span class="badge" style=${{ background: '#FDF0DC', color: '#8A5300' }}>A receber</span>` : html`<span class="muted small">${money(a.price)}</span>`}
       </button>`)}</div>` : null}
       <div class="row gap">
         <button class="btn primary grow" onClick=${() => open({ type: 'newAppt' })}><${Icon} d=${P.plus} /> Novo horário</button>
@@ -421,8 +421,8 @@ function leadMsgSheet(ctx, l) {
 // AGENDA
 // =====================================================================
 function apptStatus(a) {
-  if (a.paid) return ['Pago', '#E3F4EA', '#0F6B3A'];
-  return a.confirmed ? ['Confirmado', '#E3F4EA', '#0F6B3A'] : ['A confirmar', '#FDF0DC', '#8A5300'];
+  if (a.paid) return ['Pago' + ((a.pays || []).length ? ' · ' + a.pays.map((p) => p.method).join(' + ') : ''), '#E3F4EA', '#0F6B3A'];
+  return a.confirmed ? ['Confirmado', 'var(--tint)', 'var(--accent)'] : ['A confirmar', 'var(--seg)', 'var(--muted)'];
 }
 
 const markConfirmed = (update, id) => update((n) => { const x = n.appts.find((y) => y.id === id); if (x && !x.paid) x.confirmed = true; });
@@ -438,21 +438,38 @@ function ApptRow({ a, ctx, compact }) {
     // só fica "Confirmado" quando ela abre o WhatsApp (ou copia o texto), não ao abrir a mensagem
     open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, vals()), onSent: () => markConfirmed(update, a.id) });
   };
-  return html`<article class=${compact ? 'appt compact' : 'card appt'}>
+  const late = toMin(a.time) + (a.dur || 30) <= new Date().getHours() * 60 + new Date().getMinutes() && a.day === today();
+  const status = !a.paid && (late || a.day < today()) ? ['A receber', '#FDF0DC', '#8A5300'] : [st, bg, fg];
+  const sinal = !a.paid && data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido na confirmação</span>` : null;
+  const actions = html`<div class="row gap wrap">
+      ${!a.confirmed ? html`<button class="btn small wa" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
+      <button class="btn small primary grow" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
+      <button class="btn small ghost" onClick=${() => open({ type: 'appt', id: a.id })}>Mais</button>
+    </div>`;
+  if (compact) {
+    // Início: o próximo atendimento do dia, em destaque
+    const mins = toMin(a.time) - (new Date().getHours() * 60 + new Date().getMinutes());
+    const when = mins > 0 ? 'Próxima · em ' + (mins >= 60 ? Math.floor(mins / 60) + 'h' + (mins % 60 ? String(mins % 60).padStart(2, '0') : '') : mins + ' min') : 'Agora';
+    return html`<article class="appt compact hero">
+      <div class="row between"><span class="hero-top">${when}</span><span class="badge">${st}</span></div>
+      <div class="row gap12 baseline">
+        <strong class="big">${a.time}</strong>
+        <div class="grow col"><strong>${name}</strong><span class="muted small">${svc} · ${money(a.price)}</span>${sinal}</div>
+      </div>
+      ${actions}
+    </article>`;
+  }
+  return html`<article class="card appt">
     <div class="row gap12 start">
       <div class="col center-x time-col"><strong class="time">${a.time}</strong><span class="muted small">${a.dur} min</span></div>
       <div class="grow col">
         <strong>${name}</strong>
-        <span class="muted small">${svc} · ${money(a.price)}</span>
-        ${a.paid ? html`<span class="small green">Pago · ${(a.pays || []).map((p) => p.method).join(' + ')}</span>` : data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido na confirmação</span>` : null}
+        <span class="muted small">${svc}</span>
+        ${sinal}
       </div>
-      <span class="badge" style=${{ background: bg, color: fg }}>${st}</span>
+      <div class="st-col"><span class="badge" style=${{ background: status[1], color: status[2] }}>${status[0]}</span><span class="price">${money(a.price)}</span></div>
     </div>
-    ${!a.paid ? html`<div class="row gap wrap">
-      ${!a.confirmed ? html`<button class="btn small green-solid" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
-      <button class="btn small primary" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
-      <button class="btn small ghost" onClick=${() => open({ type: 'appt', id: a.id })}>Mais</button>
-    </div>` : compact ? null : html`<div class="row gap"><button class="link small" onClick=${() => open({ type: 'appt', id: a.id })}>Mais opções</button></div>`}
+    ${!a.paid ? actions : html`<div class="row gap"><button class="link small" onClick=${() => open({ type: 'appt', id: a.id })}>Mais opções</button></div>`}
   </article>`;
 }
 
@@ -855,7 +872,7 @@ function Leads(ctx) {
         ${l.stage === 1 && booked[l.id] ? html`<span class="small muted">Horário: ${dayLabel(booked[l.id].day)} às ${booked[l.id].time}</span>` : null}
         ${l.stage === 0 ? html`<span class=${'small ' + (late ? 'amber' : 'muted')}>${l.ret ? (late ? 'Retornar hoje' : 'Retornar ' + dayLabel(l.ret)) : ''}</span>` : null}
         <div class="row gap wrap">
-          <button class=${'btn small ' + (ig ? 'black' : 'green-solid')} onClick=${() => open(leadMsgSheet(ctx, l))}><${Icon} d=${ig ? P.ig : P.wa} size=${16} /> ${ig ? 'Instagram' : 'WhatsApp'}</button>
+          <button class=${'btn small ' + (ig ? 'ghost' : 'wa')} onClick=${() => open(leadMsgSheet(ctx, l))}><${Icon} d=${ig ? P.ig : P.wa} size=${16} /> ${ig ? 'Instagram' : 'WhatsApp'}</button>
           ${l.stage === 0 ? html`<button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'l:' + l.id, services: l.interest && data.services.some((x) => x.name === l.interest) ? [l.interest] : [] })}>Agendar horário</button>` : null}
           ${l.stage === 1 ? html`<button class="btn small primary" onClick=${() => { update((n) => leadToClient(n, l.id)); toast(first(l.name) + ' virou cliente e já está em Clientes.'); }}>Virou cliente</button>` : null}
           ${l.stage === 2 && l.clientId && data.clients.some((c) => c.id === l.clientId) ? html`<button class="btn small ghost" onClick=${() => open({ type: 'client', id: l.clientId })}>Ver ficha</button>` : null}
@@ -976,7 +993,7 @@ function ClientSheet({ data, profiles, s, open, close }) {
     <div class="row gap6 wrap"><${Badge} name=${c.badge} />${c.phone ? html`<span class="muted small">${c.phone}</span>` : null}${c.handle ? html`<span class="muted small">${c.handle}</span>` : null}</div>
     <div class="rhythm" style=${{ background: overdue ? '#FDF0DC' : '#E3F4EA', color: overdue ? '#8A5300' : '#0F6B3A' }}>${rhythmLine(c)}</div>
     <div class="row gap wrap">
-      <button class="btn small green-solid" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
+      <button class="btn small wa" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
       <button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'c:' + c.id })}>Agendar</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'clientForm', id: c.id })}>Editar</button>
     </div>
