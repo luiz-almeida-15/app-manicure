@@ -200,8 +200,9 @@ export const FIELDS = {
 };
 const AG = ['nome', 'dia', 'horário', 'serviço', 'valor'];
 export const MSGS = {
-  confirm: { group: 'Agenda', title: 'Confirmação de horário', fields: AG, text: 'Oi, [nome]! Tudo bem? Seu horário ficou marcado para [dia] às [horário] ([serviço]). Posso confirmar?' },
-  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da confirmação quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
+  confirm: { group: 'Agenda', title: 'Ao marcar o horário', fields: [...AG, 'sinal'], note: 'Vai quando você marca um horário novo e deixa "Mandar mensagem no WhatsApp" ligado.', text: 'Oi, [nome]! Tudo bem? Seu horário ficou marcado para [dia] às [horário] ([serviço]). Qualquer imprevisto, é só me avisar.' },
+  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da mensagem "Ao marcar o horário" quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
+  presence: { group: 'Agenda', title: 'Confirmação de presença', fields: [...AG, 'sinal'], note: 'Vai pelo botão Confirmar no horário já marcado, na Agenda e no Início.', text: 'Oi, [nome]! Passando para confirmar seu horário de [dia] às [horário] ([serviço]). Posso contar com você? Me responde aqui, por favor.' },
   remind: { group: 'Agenda', title: 'Lembrete da véspera', fields: AG, text: 'Oi, [nome]! Lembrete: [dia] às [horário] tem seu horário de [serviço]. Qualquer imprevisto me avisa, tá? Até lá!' },
   resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
   lead: { group: 'Leads', title: 'Retorno de lead', fields: ['nome', 'interesse'], text: 'Oi, [nome]! Obrigada pelo contato. Sobre [interesse], tenho horários livres esta semana. Qual dia fica melhor para você?' },
@@ -239,9 +240,13 @@ export const personVals = (name, fav, interest) => ({ nome: first(name), 'servi�
 // Confirmação + pedido de sinal (quando ligado)
 export function confirmText(settings, vals) {
   const dep = settings.deposit || {};
-  const base = msgText(settings, 'confirm', vals);
-  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', { ...vals, sinal: money(num(dep.value)) }) : base;
+  const v = { ...vals, sinal: money(num(dep.value)) };
+  const base = msgText(settings, 'confirm', v);
+  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', v) : base;
 }
+
+// Confirmação de presença (botão Confirmar no horário já marcado). [sinal] também funciona aqui.
+export const presenceText = (settings, vals) => msgText(settings, 'presence', { ...vals, sinal: money(num((settings.deposit || {}).value)) });
 
 export function clientMessage(c, settings) {
   const pick = c.bdIn <= 6 ? ['Mandar parabéns', 'bday', 'Aniversário']
