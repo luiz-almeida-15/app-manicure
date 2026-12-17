@@ -1083,7 +1083,7 @@ function Caixa(ctx) {
     <div class="seg" role="tablist">${[['resumo', 'Recebido'], ['analise', 'Análise'], ['gastos', 'Gastos']].map(([id, label]) => html`<button role="tab" aria-selected=${tab === id ? 'true' : 'false'} class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)}>${label}</button>`)}</div>
 
     ${tab === 'resumo' ? html`
-      <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:#D9CFD4">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
+      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:var(--on-hero-muted)">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
       <div class="grid2">
         <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
         <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
@@ -1119,7 +1119,7 @@ function Caixa(ctx) {
     ${tab === 'analise' ? html`<${Analise} data=${data} paid=${paid} total=${total} gTotal=${gTotal} />` : null}
 
     ${tab === 'gastos' ? html`
-      <section class="card dark"><div class="col"><span class="small" style="color:#D9CFD4">Gastos em ${MONTHS[m - 1]}</span><strong class="big">${money(gTotal)}</strong><span class="small" style="color:#D9CFD4">Lucro do mês: ${money(total - gTotal)}</span></div></section>
+      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Gastos em ${MONTHS[m - 1]}</span><strong class="big">${money(gTotal)}</strong><span class="small" style="color:var(--on-hero-muted)">Lucro do mês: ${money(total - gTotal)}</span></div></section>
       <button class="btn primary" onClick=${() => open({ type: 'gasto' })}><${Icon} d=${P.plus} /> Lançar gasto</button>
       <p class="muted small">Em breve: ler o QR code da nota fiscal para preencher sozinho.</p>
       ${gastos.length === 0 ? html`<p class="empty">Nenhum gasto neste mês.</p>` : null}
@@ -1296,7 +1296,7 @@ function MsgsSheet({ data, open, close }) {
     <p class="muted small">Estes são os textos que abrem prontos no WhatsApp. Mude uma vez e o app usa o seu jeito de falar sempre. Antes de enviar, você ainda pode mexer em cada mensagem.</p>
     ${groups.map((g) => html`<div class="section"><h3>${g}</h3>
       ${Object.keys(MSGS).filter((k) => MSGS[k].group === g).map((k) => html`<button class="card msg-row" key=${k} onClick=${() => open({ type: 'msgEdit', key: k, back: { type: 'msgs' } })}>
-        <span class="row between gap6"><strong>${MSGS[k].title}</strong>${custom(data, k) ? html`<span class="badge" style=${{ background: '#F6E3EC', color: '#A3285F' }}>Do seu jeito</span>` : null}</span>
+        <span class="row between gap6"><strong>${MSGS[k].title}</strong>${custom(data, k) ? html`<span class="badge" style=${{ background: 'var(--tint)', color: 'var(--accent)' }}>Do seu jeito</span>` : null}</span>
         <span class="muted small left clamp2">${fillMsg(msgTpl(data.settings, k), SAMPLE)}</span>
       </button>`)}
     </div>`)}
