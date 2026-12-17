@@ -191,7 +191,7 @@ export function lastShort(c) {
 // Os campos entre colchetes ([nome], [dia]...) são trocados na hora de abrir o WhatsApp.
 export const FIELDS = {
   nome: 'primeiro nome da cliente',
-  dia: 'dia do horário (hoje, amanhã ou sexta, 12/12)',
+  dia: 'dia do horário (hoje, 17/12; amanhã, 18/12; sexta, 21/12)',
   'horário': 'hora marcada, ex.: 14:00',
   'serviço': 'serviço do horário ou o favorito dela',
   valor: 'preço do horário',
@@ -219,7 +219,7 @@ export const MSGS = {
 // Grupo de clientes → modelo usado na mensagem em grupo (Sumida, Voltou e aniversário usam os mesmos das mensagens individuais)
 export const GROUP_KEY = { Todas: 'gAll', VIP: 'gVIP', Fiel: 'gFiel', Nova: 'gNova', Sumida: 'missing', Voltou: 'back', bday: 'bday' };
 
-export const SAMPLE = { nome: 'Ana', dia: 'amanhã', 'horário': '14:00', 'serviço': 'Pé e mão', valor: 'R$ 60,00', sinal: 'R$ 20,00', interesse: 'alongamento em gel' };
+export const SAMPLE = { nome: 'Ana', dia: 'amanhã, 18/12', 'horário': '14:00', 'serviço': 'Pé e mão', valor: 'R$ 60,00', sinal: 'R$ 20,00', interesse: 'alongamento em gel' };
 
 export const msgTpl = (settings, key) => {
   const t = settings && settings.msgs && settings.msgs[key];
@@ -233,7 +233,8 @@ export function fillMsg(tpl, vals) {
 }
 export const msgText = (settings, key, vals) => fillMsg(msgTpl(settings, key), vals);
 
-export const dayWord = (x) => (x === today() ? 'hoje' : x === addD(today(), 1) ? 'amanhã' : dayLabel(x));
+// Sempre com o número do dia: "hoje, 17/12", "amanhã, 18/12", "sexta, 21/12"
+export const dayWord = (x) => (x === today() ? 'hoje, ' + dm(x) : x === addD(today(), 1) ? 'amanhã, ' + dm(x) : dayLabel(x));
 export const apptVals = (name, day, time, svc, price) => ({ nome: first(name), dia: dayWord(day), 'horário': time, 'serviço': svc, valor: money(price) });
 export const personVals = (name, fav, interest) => ({ nome: first(name), 'serviço': (fav || 'as unhas').toLowerCase(), interesse: (interest || 'o atendimento').toLowerCase() });
 
