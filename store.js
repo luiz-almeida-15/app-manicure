@@ -35,7 +35,7 @@ async function call(path, opts = {}) {
   catch (e) { throw new Error('Sem internet. Tente de novo quando a conexão voltar.'); }
   const text = await res.text();
   let j = null; try { j = text ? JSON.parse(text) : null; } catch (e) { j = null; }
-  if (!res.ok) { const err = new Error(errText(j, 'Erro ' + res.status)); err.status = res.status; throw err; }
+  if (!res.ok) { const err = new Error(errText(j, 'Erro ' + res.status)); err.status = res.status; err.code = j && j.code; throw err; }
   return j;
 }
 
@@ -130,6 +130,8 @@ function signOutLocal() {
 }
 
 export async function signOut() {
+  // o que estava para subir fica marcado no aparelho e sobe quando ela entrar de novo (não vai para outra conta)
+  clearTimeout(timer); pending = null;
   // celular dividido: ao sair, os dados já salvos na nuvem não ficam guardados no aparelho
   // (se algo ainda não subiu, fica guardado para subir quando ela entrar de novo)
   if (CLOUD && session && !isDirty(session.user.id)) localStorage.removeItem(localKey(session.user.id));
@@ -160,10 +162,14 @@ export function loadLocal(uid) {
 }
 
 export async function loadRemote(uid) {
+  const row = await loadRow(uid);
+  return row ? row.data : null;
+}
+async function loadRow(uid) {
   if (!CLOUD) return null;
   const t = await token();
   const rows = await call('/rest/v1/user_data?select=data,updated_at&user_id=eq.' + uid, { headers: hdr(t) });
-  return rows && rows[0] ? rows[0].data : null;
+  return rows && rows[0] ? rows[0] : null;
 }
 
 // Dados que chegaram de outro aparelho (já juntados com os deste)
@@ -192,16 +198,28 @@ export function save(uid, data) {
 export async function flush() {
   if (!CLOUD || !pending) return;
   const { uid, data } = pending;
+  // outra conta entrou neste aparelho: o que era da anterior fica guardado para ela
+  if (!session || session.user.id !== uid) { clearTimeout(timer); pending = null; return; }
   try {
     const t = await token();
-    // junta com o que outro aparelho possa ter salvo antes de gravar por cima
-    const remote = await loadRemote(uid);
-    const merged = remote && remote.savedAt !== data.savedAt ? mergeData(data, remote) : data;
-    await call('/rest/v1/user_data?on_conflict=user_id', {
-      method: 'POST',
-      headers: { ...hdr(t), Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ user_id: uid, data: merged, updated_at: new Date().toISOString() })
-    });
+    // junta com o que outro aparelho possa ter salvo e só grava se ninguém salvou no meio do caminho
+    // (a gravação confere o updated_at lido; se mudou, lê de novo, junta de novo e tenta outra vez)
+    let merged = data, done = false;
+    for (let i = 0; i < 4 && !done; i++) {
+      const row = await loadRow(uid);
+      merged = row && row.data && row.data.savedAt !== data.savedAt ? mergeData(data, row.data) : data;
+      const body = JSON.stringify({ user_id: uid, data: merged, updated_at: new Date().toISOString() });
+      if (row) {
+        const out = await call('/rest/v1/user_data?select=user_id&user_id=eq.' + uid + '&updated_at=eq.' + encodeURIComponent(row.updated_at), {
+          method: 'PATCH', headers: { ...hdr(t), Prefer: 'return=representation' }, body
+        });
+        done = Array.isArray(out) && out.length > 0;
+      } else {
+        try { await call('/rest/v1/user_data', { method: 'POST', headers: { ...hdr(t), Prefer: 'return=minimal' }, body }); done = true; }
+        catch (e) { if (e.status !== 409 || e.code === '23503') throw e; } // 409: outro aparelho criou a linha agora; lê de novo
+      }
+    }
+    if (!done) throw new Error('outro aparelho salvando ao mesmo tempo');
     if (pending && pending.data === data) {
       pending = null; localStorage.removeItem(dirtyKey(uid));
       if (merged !== data) { localStorage.setItem(localKey(uid), JSON.stringify(merged)); remoteListeners.forEach((fn) => fn(merged)); }
@@ -209,6 +227,8 @@ export async function flush() {
     } else if (merged !== data) remoteListeners.forEach((fn) => fn(merged));
   } catch (e) {
     clearTimeout(timer);
+    // conta apagada em outro aparelho (23503) ou login recusado: pede para entrar de novo em vez de "Sem internet" para sempre
+    if (session && (e.code === '23503' || e.status === 401 || e.status === 403)) { signOutLocal(); emit('expired'); return; }
     if (!session) { emit('expired'); return; } // sem login não adianta tentar: os dados ficam marcados e sobem quando ela entrar de novo
     emit('offline');
     timer = setTimeout(flush, 15000);

@@ -43,16 +43,35 @@ export function num(v) {
 }
 export const fmt2 = (n) => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
 
-// Telefone brasileiro → link do WhatsApp
-export function waNumber(phone) {
+// Telefone brasileiro → link do WhatsApp. Número sem DDD (8 ou 9 dígitos) usa o DDD da manicure.
+export function waNumber(phone, ddd) {
   let d = String(phone || '').replace(/\D/g, '');
   if (!d) return '';
-  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('00') || String(phone).trim().startsWith('+')) return d.replace(/^00/, ''); // já tem o código do país
+  if ((d.length === 8 || d.length === 9) && /^\d\d$/.test(ddd || '')) d = ddd + d;
   if (d.length === 10 || d.length === 11) d = '55' + d;
   return d;
 }
-export function waLink(phone, text) {
-  const n = waNumber(phone);
+// O DDD mais comum entre as clientes e leads (é o da manicure, quase sempre)
+export function homeDDD(data) {
+  const n = {};
+  [...(data.clients || []), ...(data.leads || [])].forEach((x) => {
+    const d = String(x.phone || '').replace(/\D/g, '');
+    if ((d.length === 10 || d.length === 11) && !String(x.phone).trim().startsWith('+')) { const k = d.slice(0, 2); n[k] = (n[k] || 0) + 1; }
+  });
+  return Object.keys(n).sort((a, b) => n[b] - n[a])[0] || '';
+}
+export const phoneKey = (t) => String(t || '').replace(/\D/g, '').slice(-8);
+// Aviso embaixo do campo de WhatsApp
+export function phoneHint(phone, ddd) {
+  const d = String(phone || '').replace(/\D/g, '');
+  if (!d || String(phone).trim().startsWith('+')) return '';
+  if (d.length < 8) return 'Número incompleto.';
+  if (d.length === 8 || d.length === 9) return ddd ? 'Sem DDD: o WhatsApp vai abrir com o seu DDD (' + ddd + ').' : 'Falta o DDD.';
+  return '';
+}
+export function waLink(phone, text, ddd) {
+  const n = waNumber(phone, ddd);
   return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
 }
 export function maskPhone(v) {
@@ -114,6 +133,12 @@ export function freeTimes(data, day, len, ignoreId, all) {
     if (!busy.some(([b, e]) => m < e && m + len > b)) out.push(toT(m));
   }
   return out;
+}
+
+// Outro horário do mesmo dia que bate com este (horários sobrepostos)
+export function clashOf(data, a) {
+  const b = toMin(a.time), e = b + (a.dur || 30);
+  return data.appts.find((x) => x.id !== a.id && x.day === a.day && b < toMin(x.time) + (x.dur || 30) && e > toMin(x.time)) || null;
 }
 
 // Aviso para horário digitado à mão (não bloqueia, só avisa)

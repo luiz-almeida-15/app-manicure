@@ -313,3 +313,5 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .rank-row:nth-of-type(1) { border-top: none; }
 .rank-n { width: 16px; font-family: var(--font-head); font-weight: 600; color: var(--muted); text-align: center; }
 .an-empty { flex-direction: row; align-items: flex-start; gap: 12px; }
+.sinal-btn { background: none; border: none; padding: 0; text-align: left; text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: 13px; cursor: pointer; }
+.dg-warn { margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: #FDF0DC; color: #8A5300; font-size: 13px; }
