@@ -6,11 +6,11 @@ export const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho
 export const METHODS = ['Pix', 'Dinheiro', 'Débito', 'Crédito'];
 export const ORIGINS = ['WhatsApp', 'Instagram', 'Indicação', 'Google', 'Outro'];
 export const STAGES = [
-  { label: 'Interessada', bg: '#F1E8FA', fg: '#6B2FA3' },
+  { label: 'Interessada', bg: 'var(--tint)', fg: 'var(--accent)' },
   { label: 'Agendou', bg: '#FDF0DC', fg: '#8A5300' },
   { label: 'Virou cliente', bg: '#E3F4EA', fg: '#0F6B3A' }
 ];
-export const BADGES = { Sumida: ['#FDF0DC', '#8A5300'], VIP: ['#F6E3EC', '#A3285F'], Fiel: ['#E3F4EA', '#0F6B3A'], Nova: ['#E6F0FA', '#1D4F91'], Voltou: ['#DDF1EF', '#0B6159'] };
+export const BADGES = { Sumida: ['#FDF0DC', '#8A5300'], VIP: ['var(--tint)', 'var(--accent)'], Fiel: ['#E3F4EA', '#0F6B3A'], Nova: ['#E6F0FA', '#1D4F91'], Voltou: ['#DDF1EF', '#0B6159'] };
 export const GASTO_CATS = ['Material', 'Esmaltes', 'Descartáveis', 'Equipamento', 'Curso', 'Outros'];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -31,7 +31,8 @@ export const norm = (t) => (t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').to
 
 export function money(n) {
   const [i, d] = Math.abs(n || 0).toFixed(2).split('.');
-  return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + d;
+  // valor redondo aparece sem ",00" (R$ 120); com centavos continua completo (R$ 186,50)
+  return (n < 0 ? '-' : '') + 'R$ ' + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d === '00' ? '' : ',' + d);
 }
 export function num(v) {
   if (typeof v === 'number') return isFinite(v) ? v : 0;
