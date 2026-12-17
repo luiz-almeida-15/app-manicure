@@ -242,3 +242,6 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .wday { border-color: transparent; box-shadow: var(--shadow); }
 .wday.on { box-shadow: none; }
 .icon-btn.boxed { border-color: transparent; box-shadow: var(--shadow); }
+/* nada de marrom, verde ou cinza em cima do rosé: textos ficam claros em qualquer fundo rosé */
+:is(.appt.hero, .card.dark, .card.stat.dark-stat, .wday.on, .cday.on, .pill.on, .btn.primary, .btn.ghost.on) :is(.amber, .green, .muted, .small, .tiny):not(.btn) { color: var(--on-hero-muted) !important; }
+:is(.appt.hero, .card.dark, .card.stat.dark-stat) .amber { color: #fff !important; font-weight: 500; }
