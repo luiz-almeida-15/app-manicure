@@ -136,6 +136,26 @@ a { color: var(--accent); }
 .wday.today { border-color: var(--accent); }
 .wday.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .wday.on .tiny { color: #fff; }
+.ag-top { position: sticky; top: -4px; z-index: 5; display: flex; flex-direction: column; gap: 12px; margin: -4px -16px 0; padding: 4px 16px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.ag-head { align-items: center; min-height: 40px; }
+.ag-day { font-family: var(--font-head); font-size: 19px; font-weight: 600; }
+.today-btn { min-height: 38px; border-radius: 19px; padding: 0 16px; }
+.seg.two { grid-template-columns: repeat(2, 1fr); }
+.daygrid { position: relative; margin: 6px 0 12px; flex: 0 0 auto; }
+.dg-hour { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--line2); pointer-events: none; }
+.dg-hour span { position: absolute; left: 0; top: -8px; width: 44px; font-size: 12px; color: var(--muted); background: var(--bg); padding-right: 4px; font-variant-numeric: tabular-nums; }
+.dg-off { position: absolute; left: 48px; right: 0; background: repeating-linear-gradient(135deg, rgba(110,97,102,.06) 0 6px, transparent 6px 12px); pointer-events: none; }
+.dg-area { position: absolute; top: 0; bottom: 0; left: 50px; right: 0; cursor: pointer; }
+.dg-ev { position: absolute; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 1px; padding: 6px 10px 6px 12px; border-radius: 10px; border: 1px solid var(--line2); border-left: 4px solid #D9A3B8; background: var(--surf); color: var(--ink); text-align: left; overflow: hidden; box-shadow: var(--shadow); }
+.dg-ev.conf { background: var(--tint); border-color: var(--tint-line); border-left-color: var(--accent); }
+.dg-ev.paid { background: #E8F5EE; border-color: #CFE9DA; border-left-color: var(--green); }
+.dg-ev.due { background: #FDF0DC; border-color: #F3DDB6; border-left-color: #C98A1E; }
+.dg-ev.short { flex-direction: row; align-items: center; gap: 8px; padding-top: 0; padding-bottom: 0; }
+.dg-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.dg-time { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dg-svc { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.dg-now { position: absolute; left: -6px; right: 0; height: 2px; background: var(--accent); pointer-events: none; }
+.dg-now::before { content: ''; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
 .calgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .cday { aspect-ratio: 1; border-radius: 12px; border: 1px solid var(--line); background: var(--surf); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0; font-weight: 600; }
 .cday .tiny { color: var(--accent); min-height: 13px; }
