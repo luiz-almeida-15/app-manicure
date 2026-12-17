@@ -99,6 +99,9 @@ export function apptPhone(data, a) {
   return '';
 }
 
+// Atendimentos não pagos de antes de um dia (ex.: semanas anteriores), do mais antigo para o mais novo
+export const lateUnpaid = (data, before) => data.appts.filter((a) => !a.paid && a.day < before).sort((a, b) => (a.day + a.time < b.day + b.time ? -1 : 1));
+
 // Horários livres num dia, considerando a duração e o expediente
 export function freeTimes(data, day, len, ignoreId, all) {
   const busy = data.appts.filter((a) => a.day === day && a.id !== ignoreId).map((a) => [toMin(a.time), toMin(a.time) + (a.dur || 30)]);
