@@ -191,7 +191,7 @@ export function lastShort(c) {
 // Os campos entre colchetes ([nome], [dia]...) são trocados na hora de abrir o WhatsApp.
 export const FIELDS = {
   nome: 'primeiro nome da cliente',
-  dia: 'dia do horário (hoje, amanhã ou sexta, 12/12)',
+  dia: 'dia do horário (hoje, 17/12; amanhã, 18/12; sexta, 21/12)',
   'horário': 'hora marcada, ex.: 14:00',
   'serviço': 'serviço do horário ou o favorito dela',
   valor: 'preço do horário',
@@ -200,8 +200,9 @@ export const FIELDS = {
 };
 const AG = ['nome', 'dia', 'horário', 'serviço', 'valor'];
 export const MSGS = {
-  confirm: { group: 'Agenda', title: 'Confirmação de horário', fields: AG, text: 'Oi, [nome]! Tudo bem? Seu horário ficou marcado para [dia] às [horário] ([serviço]). Posso confirmar?' },
-  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da confirmação quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
+  confirm: { group: 'Agenda', title: 'Ao marcar o horário', fields: [...AG, 'sinal'], note: 'Vai quando você marca um horário novo e deixa "Mandar mensagem no WhatsApp" ligado.', text: 'Agendamento confirmado! 💗\n\n✨ Detalhes do seu atendimento:\n\n📌 Serviço: [serviço]\n📅 Data: [dia]\n🕒 Horário: [horário]\n\nSobre a pontualidade: trabalhamos com uma tolerância máxima de 10 minutos de atraso. Após esse período, poderá ser necessário reavaliar a realização do atendimento, considerando os próximos horários agendados.\n\nPedimos, por gentileza, que se organize para chegar no horário marcado, respeitando o tempo reservado especialmente para você.\n\nQualquer dúvida, pode falar comigo por aqui!' },
+  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da mensagem "Ao marcar o horário" quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
+  presence: { group: 'Agenda', title: 'Confirmação de presença', fields: [...AG, 'sinal'], note: 'Vai pelo botão Confirmar no horário já marcado, na Agenda e no Início.', text: 'Oi, [nome]! Passando para confirmar seu horário de [dia] às [horário] ([serviço]). Posso contar com você? Me responde aqui, por favor.' },
   remind: { group: 'Agenda', title: 'Lembrete da véspera', fields: AG, text: 'Oi, [nome]! Lembrete: [dia] às [horário] tem seu horário de [serviço]. Qualquer imprevisto me avisa, tá? Até lá!' },
   resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
   lead: { group: 'Leads', title: 'Retorno de lead', fields: ['nome', 'interesse'], text: 'Oi, [nome]! Obrigada pelo contato. Sobre [interesse], tenho horários livres esta semana. Qual dia fica melhor para você?' },
@@ -218,7 +219,7 @@ export const MSGS = {
 // Grupo de clientes → modelo usado na mensagem em grupo (Sumida, Voltou e aniversário usam os mesmos das mensagens individuais)
 export const GROUP_KEY = { Todas: 'gAll', VIP: 'gVIP', Fiel: 'gFiel', Nova: 'gNova', Sumida: 'missing', Voltou: 'back', bday: 'bday' };
 
-export const SAMPLE = { nome: 'Ana', dia: 'amanhã', 'horário': '14:00', 'serviço': 'Pé e mão', valor: 'R$ 60,00', sinal: 'R$ 20,00', interesse: 'alongamento em gel' };
+export const SAMPLE = { nome: 'Ana', dia: 'amanhã, 18/12', 'horário': '14:00', 'serviço': 'Pé e mão', valor: 'R$ 60,00', sinal: 'R$ 20,00', interesse: 'alongamento em gel' };
 
 export const msgTpl = (settings, key) => {
   const t = settings && settings.msgs && settings.msgs[key];
@@ -232,16 +233,21 @@ export function fillMsg(tpl, vals) {
 }
 export const msgText = (settings, key, vals) => fillMsg(msgTpl(settings, key), vals);
 
-export const dayWord = (x) => (x === today() ? 'hoje' : x === addD(today(), 1) ? 'amanhã' : dayLabel(x));
+// Sempre com o número do dia: "hoje, 17/12", "amanhã, 18/12", "sexta, 21/12"
+export const dayWord = (x) => (x === today() ? 'hoje, ' + dm(x) : x === addD(today(), 1) ? 'amanhã, ' + dm(x) : dayLabel(x));
 export const apptVals = (name, day, time, svc, price) => ({ nome: first(name), dia: dayWord(day), 'horário': time, 'serviço': svc, valor: money(price) });
 export const personVals = (name, fav, interest) => ({ nome: first(name), 'serviço': (fav || 'as unhas').toLowerCase(), interesse: (interest || 'o atendimento').toLowerCase() });
 
 // Confirmação + pedido de sinal (quando ligado)
 export function confirmText(settings, vals) {
   const dep = settings.deposit || {};
-  const base = msgText(settings, 'confirm', vals);
-  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', { ...vals, sinal: money(num(dep.value)) }) : base;
+  const v = { ...vals, sinal: money(num(dep.value)) };
+  const base = msgText(settings, 'confirm', v);
+  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', v) : base;
 }
+
+// Confirmação de presença (botão Confirmar no horário já marcado). [sinal] também funciona aqui.
+export const presenceText = (settings, vals) => msgText(settings, 'presence', { ...vals, sinal: money(num((settings.deposit || {}).value)) });
 
 export function clientMessage(c, settings) {
   const pick = c.bdIn <= 6 ? ['Mandar parabéns', 'bday', 'Aniversário']

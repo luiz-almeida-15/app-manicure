@@ -1,7 +1,7 @@
 import { html, render, useState, useEffect, useMemo, useRef } from './vendor/preact-htm.js';
 import * as S from './store.js';
 import {
-  WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
+  WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, presenceText, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
@@ -151,7 +151,7 @@ function NewPassword({ onDone }) {
 // PRIMEIROS PASSOS (conta nova): nome, horário, serviços e mensagens
 // =====================================================================
 const OB_STEPS = ['Você', 'Horário', 'Serviços', 'Mensagens'];
-const OB_MSGS = ['confirm', 'lead'];
+const OB_MSGS = ['confirm', 'presence', 'lead'];
 
 function Onboarding({ data, update, user }) {
   const [step, setStep] = useState(0);
@@ -216,7 +216,7 @@ function Onboarding({ data, update, user }) {
         <${Field} label="Termina"><input type="time" step="1800" value=${end} onChange=${(e) => setEnd(e.target.value)} /></${Field}>
       </div>
       <div class="card">
-        <div class="row between gap"><div class="col"><strong>Pedir sinal para marcar</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => setDep({ ...dep, on: !dep.on })} /></div>
+        <div class="row between gap"><div class="col"><strong>Pedir sinal para marcar</strong><span class="muted small">Entra na mensagem de quando você marca o horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => setDep({ ...dep, on: !dep.on })} /></div>
         ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${dep.value} onInput=${(e) => setDep({ ...dep, value: e.target.value })} /></div></${Field}>` : null}
       </div>
     ` : null}
@@ -543,11 +543,11 @@ function ApptRow({ a, ctx, compact }) {
   const [st, bg, fg] = apptStatus(a);
   const confirm = () => {
     // só fica "Confirmado" quando ela abre o WhatsApp (ou copia o texto), não ao abrir a mensagem
-    open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, vals()), onSent: () => markConfirmed(update, a.id) });
+    open({ type: 'msg', key: 'presence', title: 'Confirmar presença', to: name, phone, make: (cfg) => presenceText(cfg, vals()), onSent: () => markConfirmed(update, a.id) });
   };
   const late = toMin(a.time) + (a.dur || 30) <= new Date().getHours() * 60 + new Date().getMinutes() && a.day === today();
   const status = !a.paid && (late || a.day < today()) ? ['A receber', '#FDF0DC', '#8A5300'] : [st, bg, fg];
-  const sinal = !a.paid && data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido na confirmação</span>` : null;
+  const sinal = !a.paid && data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido ao marcar</span>` : null;
   const actions = html`<div class="row gap wrap">
       ${!a.confirmed ? html`<button class="btn small wa" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
       <button class="btn small primary grow" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
@@ -815,7 +815,8 @@ function NewApptSheet(ctx) {
     if (done) { toast('Atendimento de ' + first(name) + ' lançado: ' + money(total) + ' em ' + dayLabel(st.day) + '.'); close(); return; }
     if (leadId) toast(first(name) + ' foi para Agendou.');
     else toast('Horário marcado para ' + dayLabel(st.day) + ' às ' + time + '.');
-    if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Confirmar horário', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)), onSent: () => markConfirmed(update, apptId) });
+    // mensagem de agendamento: não marca "Confirmado"; quem confirma é o botão Confirmar do horário (confirmação de presença)
+    if (st.confirm) open({ type: 'msg', key: 'confirm', title: 'Mensagem de agendamento', to: name, phone, make: (cfg) => confirmText(cfg, apptVals(name, st.day, time, svc, price)) });
     else close();
   };
 
@@ -856,8 +857,8 @@ function NewApptSheet(ctx) {
       <${Toggle} label="Já atendi e ela pagou" on=${done} onClick=${() => set({ done: !done })} />
     </div>` : null}
     ${done ? html`<${PayBox} data=${data} st=${{ pays, total: st.total }} set=${set} tableTotal=${price} prev=${prev} pm=${pm} />` : html`<div class="row between section">
-      <div class="col"><strong>Mandar confirmação no WhatsApp</strong><span class="muted small">Abre a mensagem pronta para você enviar.</span></div>
-      <${Toggle} label="Mandar confirmação" on=${st.confirm} onClick=${() => set({ confirm: !st.confirm })} />
+      <div class="col"><strong>Mandar mensagem no WhatsApp</strong><span class="muted small">Abre a mensagem de agendamento pronta para você enviar.</span></div>
+      <${Toggle} label="Mandar mensagem de agendamento" on=${st.confirm} onClick=${() => set({ confirm: !st.confirm })} />
     </div>`}
   </${Sheet}>`;
 }
@@ -1478,7 +1479,7 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDe
     <${Field} label="Seu nome"><input value=${data.profile.name} onInput=${(e) => update((n) => { n.profile.name = e.target.value; })} /></${Field}>
     ${S.CLOUD ? html`<p class="muted small">Entrou como ${user.email}. ${sync === 'expired' ? 'A sessão expirou: saia e entre de novo para voltar a salvar na nuvem.' : sync === 'offline' ? 'Sem internet agora: os dados sobem quando a conexão voltar.' : sync === 'saving' ? 'Salvando…' : 'Tudo salvo na nuvem.'}</p>` : html`<p class="notice small">Modo de teste: os dados ficam só neste aparelho.</p>`}
     <div class="section">
-      <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
+      <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de quando você marca o horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
       ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${fmt2(num(dep.value))} onChange=${(e) => update((n) => { n.settings.deposit.value = num(e.target.value); })} /></div></${Field}>` : null}
     </div>
     <div class="section"><h3>O Recebido conta pelo</h3>
