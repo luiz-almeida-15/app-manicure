@@ -1330,7 +1330,7 @@ function Caixa(ctx) {
         </button>`)}
       </section>` : null}
 
-    ${tab === 'analise' ? html`<${Analise} data=${data} paid=${paid} total=${total} gTotal=${gTotal} />` : null}
+    ${tab === 'analise' ? html`<${Analise} data=${data} month=${month} />` : null}
 
     ${tab === 'gastos' ? html`
       <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Gastos em ${MONTHS[m - 1]}</span><strong class="big">${money(gTotal)}</strong><span class="small" style="color:var(--on-hero-muted)">Lucro do mês: ${money(total - gTotal)}</span></div></section>
@@ -1344,42 +1344,113 @@ function Caixa(ctx) {
       </button>`)}` : null}`;
 }
 
-function Bars({ title, rows, fmt, limit }) {
-  const [openAll, setOpen] = useState(false);
-  const max = Math.max(1, ...rows.map((r) => r.sum));
-  const view = openAll || !limit ? rows : rows.slice(0, limit);
-  return html`<section class="card">
-    <h2>${title}</h2>
-    ${rows.length === 0 ? html`<p class="muted small">Sem dados ainda.</p>` : null}
-    ${view.map((r) => html`<div class="bar">
-      <div class="row between"><span class="small">${r.label}</span><span class="muted small">${fmt(r)}</span></div>
-      <div class="track"><div class="fill" style=${{ width: Math.round((r.sum / max) * 100) + '%' }} /></div>
-    </div>`)}
-    ${limit && rows.length > limit ? html`<button class="link small self-start" onClick=${() => setOpen(!openAll)}>${openAll ? 'Mostrar menos' : 'Ver todos (' + rows.length + ')'}</button>` : null}
-  </section>`;
+// ---------- Análise ----------
+const prevMonth = (month, k = 1) => { const [y, m] = month.split('-').map(Number); const d = new Date(y, m - 1 - k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+const groupSum = (rows) => { const m = {}; rows.forEach(([k, v]) => { m[k] = m[k] || { label: k, count: 0, sum: 0 }; m[k].count += 1; m[k].sum += v || 0; }); return Object.values(m).sort((a, b) => b.sum - a.sum); };
+// Números de um mês; cut = só até esse dia do mês (para comparar com o mês em andamento)
+function monthStats(data, month, cut) {
+  const inCut = (d) => d.slice(0, 7) === month && (!cut || +d.slice(8, 10) <= cut);
+  const rows = data.appts.filter((a) => a.paid && inCut(payDay(data.settings, a)));
+  const total = rows.reduce((t, a) => t + (a.price || 0), 0);
+  const spent = data.purchases.filter((p) => inCut(p.date)).reduce((t, p) => t + num(p.amount), 0);
+  return { rows, total, n: rows.length, avg: rows.length ? total / rows.length : 0, spent, profit: total - spent };
+}
+const AN_ICONS = {
+  star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
+  cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  heart: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+  card: 'M3 6h18v12H3zM3 10h18'
+};
+// bad: subir é ruim (gastos)
+function Delta({ now, before, bad }) {
+  if (!before) return html`<span class="delta tag none">—</span>`;
+  const p = Math.round(((now - before) / before) * 100);
+  const up = now >= before;
+  const good = bad ? !up : up;
+  return html`<span class=${'delta tag ' + (good ? 'up' : bad ? 'alert' : 'down')}>${up ? '▲' : '▼'} ${Math.abs(p)}%</span>`;
 }
 
-function Analise({ data, paid, total, gTotal }) {
-  const group = (rows) => { const m = {}; rows.forEach(([k, v]) => { m[k] = m[k] || { label: k, count: 0, sum: 0 }; m[k].count += 1; m[k].sum += v; }); return Object.values(m).sort((a, b) => b.sum - a.sum); };
-  // atendimentos antigos podem ter itens com preço de tabela: ajusta para somar o que foi pago
-  const itemsOf = (a) => { const sum = a.items.reduce((t, i) => t + (i.price || 0), 0); const f = sum ? (a.price || 0) / sum : 0; return a.items.map((i) => [i.service, sum ? (i.price || 0) * f : (a.price || 0) / a.items.length]); };
-  const svc = group(paid.flatMap((a) => (a.items && a.items.length ? itemsOf(a) : [[(a.services || []).join(' + '), a.price]])));
-  const pay = group(paid.flatMap((a) => (a.pays || []).map((p) => [p.method, p.amount])));
-  const cli = group(paid.map((a) => [apptName(data, a), a.price]));
-  const origins = {};
-  data.leads.forEach((l) => { const o = origins[l.origin] = origins[l.origin] || { label: l.origin, count: 0, sum: 0, won: 0 }; o.count += 1; o.sum += 1; if (l.stage === 2) o.won += 1; });
-  const oRows = Object.values(origins).sort((a, b) => b.count - a.count);
+function Analise({ data, month }) {
+  const [cmp, setCmpRaw] = useState(() => localStorage.getItem('mani:anCmp') || '1');
+  const setCmp = (k) => { setCmpRaw(k); localStorage.setItem('mani:anCmp', k); };
+  const [allCli, setAllCli] = useState(false);
+  const T = today(); const cur = T.slice(0, 7) === month; const cut = cur ? +T.slice(8, 10) : 0;
+  const [y, mm] = month.split('-').map(Number); const dim = new Date(y, mm, 0).getDate();
+  const mName = (k) => MONTHS[(mm - 1 - k + 120) % 12];
+  const a = monthStats(data, month);
+  // mês sem atendimento pago (ex.: mês futuro) não compara nada
+  const hasHist = a.n > 0 && [1, 2, 3].some((k) => monthStats(data, prevMonth(month, k)).n > 0);
+  const b = cmp === 'avg'
+    ? (() => { const L = [1, 2, 3].map((k) => monthStats(data, prevMonth(month, k), cut)); const f = (key) => L.reduce((t, x) => t + x[key], 0) / 3; const n = f('n'), total = f('total'); return { n, total, avg: n ? total / n : 0, spent: f('spent'), profit: f('profit') }; })()
+    : monthStats(data, prevMonth(month, +cmp), cut);
+  const proj = cur && cut ? Math.round((a.total / cut) * dim / 50) * 50 : a.total;
+  // destaques
+  const itemsOf = (x) => { const sum = x.items.reduce((t, i) => t + (i.price || 0), 0); const f = sum ? (x.price || 0) / sum : 0; return x.items.map((i) => [i.service, sum ? (i.price || 0) * f : (x.price || 0) / x.items.length]); };
+  const svc = groupSum(a.rows.flatMap((x) => (x.items && x.items.length ? itemsOf(x) : [[(x.services || []).join(' + '), x.price]])));
+  const wd = groupSum(a.rows.map((x) => [WDL[pd(x.day).getDay()], x.price]));
+  const pay = groupSum(a.rows.flatMap((x) => (x.pays || []).map((p) => [p.method, p.amount])));
+  const key = (x) => x.clientId || x.leadId || x.name;
+  const firstDay = {}; data.appts.filter((x) => x.paid).forEach((x) => { const k = key(x); if (!firstDay[k] || x.day < firstDay[k]) firstDay[k] = x.day; });
+  const ids = [...new Set(a.rows.map(key))]; const novas = ids.filter((k) => (firstDay[k] || '').slice(0, 7) === month).length;
+  const cli = groupSum(a.rows.map((x) => [key(x), x.price])).map((r) => { const x = a.rows.find((z) => key(z) === r.label); return { ...r, name: apptName(data, x) }; });
+  const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+  const m0 = (v) => money(Math.round(v));
+  const line = (label, now, before, fmt, bad) => html`<div class="cmp-row"><span class="grow">${label}</span><strong>${fmt(now)}</strong><span class="cmp-was muted small">${fmt(before)}</span><${Delta} now=${now} before=${before} bad=${bad} /></div>`;
+  // 6 meses
+  const ms = [5, 4, 3, 2, 1, 0].map((k) => prevMonth(month, k));
+  const vals = ms.map((x) => monthStats(data, x).total);
+  const lastV = cur ? proj : vals[5];
+  const maxV = Math.max(1, ...vals, lastV); const W = 300, H = 96, bw = 32;
+  const past = vals.slice(0, 5).filter((v) => v > 0); const avgPast = past.length ? past.reduce((t, v) => t + v, 0) / past.length : 0;
+  const dAvg = avgPast ? Math.round(((lastV - avgPast) / avgPast) * 100) : null;
+  const kfmt = (v) => (v / 1000).toFixed(1).replace('.', ',');
+  const bar = (x, h, fill, extra) => html`<path d=${`M${x},${H} V${H - h + 4} q0,-4 4,-4 h${bw - 8} q4,0 4,4 V${H} Z`} fill=${fill} ...${extra || {}} />`;
+
   return html`
-    <div class="grid3">
-      <div class="card stat"><span class="muted tiny">Atendimentos</span><strong>${paid.length}</strong></div>
-      <div class="card stat"><span class="muted tiny">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
-      <div class="card stat"><span class="muted tiny">Lucro</span><strong>${money(total - gTotal)}</strong></div>
-    </div>
-    ${svc[0] ? html`<p class="card tint small">${svc[0].label} é o que mais rende neste mês.</p>` : null}
-    <${Bars} title="Por serviço" rows=${svc} limit=${3} fmt=${(r) => r.count + 'x · ' + money(r.sum)} />
-    <${Bars} title="Por forma de pagamento" rows=${pay} fmt=${(r) => Math.round((r.sum / (total || 1)) * 100) + '% · ' + money(r.sum)} />
-    <${Bars} title="Clientes que mais gastaram" rows=${cli} limit=${3} fmt=${(r) => r.count + ' visita' + (r.count > 1 ? 's' : '') + ' · ' + money(r.sum)} />
-    <${Bars} title="De onde vêm os leads (todos)" rows=${oRows} fmt=${(r) => r.count + ' contato' + (r.count > 1 ? 's' : '') + ' · ' + (r.won === 1 ? '1 virou cliente' : r.won + ' viraram clientes')} />`;
+    <section class="card dark an-hero"><div class="col">
+      <span class="small" style="color:var(--on-hero-muted)">Recebido ${cur ? 'até hoje' : 'em ' + MONTHS[mm - 1]}</span>
+      <strong class="big">${money(a.total)}</strong>
+      <span class="hero-sub">${a.n} atendimento${a.n === 1 ? '' : 's'} · ${cur && a.n ? html`se continuar assim, fecha o mês em <b>${money(proj)}</b>` : html`lucro <b>${money(a.profit)}</b>`}</span>
+    </div></section>
+
+    ${!a.n ? null : hasHist ? html`<section class="card">
+      <div class="row between"><h2>Comparar com</h2><span class="muted tiny">${cur ? 'até dia ' + cut : 'mês todo'}</span></div>
+      <div class="pills cmp-pills">${[['1', cap(mName(1))], ['2', cap(mName(2))], ['avg', 'Média 3 meses']].map(([k, l]) => html`<${Pill} small=${true} on=${cmp === k} onClick=${() => setCmp(k)}>${l}</${Pill}>`)}</div>
+      <div class="cmp-head muted tiny"><span class="grow"></span><span>${MONTHS[mm - 1].slice(0, 3)}</span><span class="cmp-was">${cmp === 'avg' ? 'média' : mName(+cmp).slice(0, 3)}</span><span class="cmp-d"></span></div>
+      ${line('Atendimentos', a.n, b.n, (v) => String(Math.round(v)))}
+      ${line('Ticket médio', a.avg, b.avg, m0)}
+      ${line('Gastos', a.spent, b.spent, m0, true)}
+      ${line('Lucro', a.profit, b.profit, m0)}
+    </section>` : html`<section class="card an-empty"><span class="hl-ic"><${Icon} d=${AN_ICONS.cal} /></span><span class="col grow"><strong>A comparação aparece no mês que vem</strong><span class="muted small">Assim que tiver um mês completo no app, esta tela compara cada mês com os anteriores e mostra a evolução.</span></span></section>`}
+
+    ${a.n ? html`<section class="card">
+      <h2>Destaques do mês</h2>
+      ${[[AN_ICONS.star, 'Serviço que mais rendeu', svc[0] && svc[0].label, svc[0] && money(Math.round(svc[0].sum))],
+         [AN_ICONS.cal, 'Dia mais forte', wd[0] && cap(wd[0].label), wd[0] && money(wd[0].sum)],
+         [AN_ICONS.heart, 'Clientes do mês', novas === 1 ? '1 veio pela 1ª vez' : novas + ' vieram pela 1ª vez', (ids.length - novas) + ' voltaram'],
+         [AN_ICONS.card, 'Pagamento preferido', pay[0] && pay[0].label, pay[0] && Math.round((pay[0].sum / (a.total || 1)) * 100) + '% do recebido']]
+        .map(([ic, t, v, s]) => html`<div class="hl-row"><span class="hl-ic"><${Icon} d=${ic} /></span><span class="col grow"><span class="muted small">${t}</span><strong>${v || '—'}</strong></span><span class="muted small right-t">${s || ''}</span></div>`)}
+    </section>` : html`<p class="muted small center-t">Nenhum atendimento pago neste mês ainda.</p>`}
+
+    ${hasHist ? html`<section class="card">
+      <div class="row between baseline"><h2>Últimos 6 meses</h2>${dAvg !== null ? html`<span class=${'delta tag ' + (dAvg >= 0 ? 'up' : 'down')}>${dAvg >= 0 ? '▲' : '▼'} ${Math.abs(dAvg)}% vs média</span>` : null}</div>
+      <svg viewBox="0 0 ${W} ${H + 30}" class="an-svg" role="img" aria-label="Recebido nos últimos 6 meses">
+        <line x1="0" x2=${W} y1=${H} y2=${H} stroke="#E8DADF" />
+        ${vals.map((v, i) => { const x = 9 + i * 49, h = Math.max(3, (v / maxV) * (H - 20)); const last = i === 5; const ph = (lastV / maxV) * (H - 20); const lab = last ? lastV : v;
+          return html`<g>
+            ${last && cur ? bar(x, Math.max(3, ph), 'none', { stroke: '#B23A64', 'stroke-dasharray': '3 3', 'stroke-width': 1.2 }) : null}
+            ${v ? bar(x, h, last ? '#B23A64' : '#E7C1CF') : null}
+            ${lab ? html`<text x=${x + bw / 2} y=${H - (last && cur ? ph : h) - 6} text-anchor="middle" class=${'svg-val' + (last ? '' : ' soft')}>${kfmt(lab)}</text>` : null}
+            <text x=${x + bw / 2} y=${H + 18} text-anchor="middle" class=${'svg-lab' + (last ? ' on' : '')}>${MONTHS[+ms[i].slice(5) - 1].slice(0, 3)}</text></g>`; })}
+      </svg>
+      <div class="row legend-mini muted small">${cur ? html`<i class="sw" style="background:#B23A64" />até hoje<i class="sw dash" />se continuar no ritmo` : null}<span class="grow right-t">em R$ mil</span></div>
+    </section>` : null}
+
+    ${cli.length ? html`<section class="card">
+      <h2>Quem mais gastou</h2>
+      ${(allCli ? cli : cli.slice(0, 3)).map((r, i) => html`<div class="rank-row"><span class="rank-n">${i + 1}</span><span class="avatar small-av">${initials(r.name)}</span><span class="col grow"><strong>${r.name}</strong><span class="muted small">${r.count} visita${r.count > 1 ? 's' : ''}</span></span><strong>${money(r.sum)}</strong></div>`)}
+      ${cli.length > 3 ? html`<button class="link small self-start" onClick=${() => setAllCli(!allCli)}>${allCli ? 'Mostrar menos' : 'Ver todas (' + cli.length + ')'}</button>` : null}
+    </section>` : null}`;
 }
 
 function GastoForm({ data, s, close, update, toast }) {

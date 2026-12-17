@@ -277,3 +277,38 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .onb-svc input:not([type]), .onb-name { min-height: 44px; }
 .onb-name { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 12px; padding: 8px 12px; background: var(--surf); }
 .danger-link { color: #B3261E; align-self: center; }
+
+/* ---------- Caixa > Análise ---------- */
+.an-hero .big { font-family: var(--font-head); font-size: 34px; font-weight: 600; }
+.hero-sub { margin-top: 4px; font-size: 13px; color: var(--on-hero-muted); }
+.hero-sub b { color: #fff; font-weight: 600; }
+.cmp-pills { margin: 4px 0 2px; flex-wrap: nowrap; }
+.cmp-head, .cmp-row { display: flex; align-items: center; gap: 6px; }
+.cmp-head { margin-top: 2px; }
+.cmp-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.cmp-row > .grow { white-space: nowrap; }
+.cmp-row strong, .cmp-was, .cmp-head span:not(.grow) { width: 68px; text-align: right; white-space: nowrap; }
+.cmp-row strong { font-size: 15px; }
+.cmp-head .cmp-d, .cmp-row .delta.tag { width: 62px; min-width: 62px; }
+.delta.tag { display: inline-block; text-align: center; padding: 3px 7px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.delta.tag.up { background: #E3F2E8; color: #0B6432; }
+.delta.tag.down { background: #FCE7C8; color: #7A4300; }
+.delta.tag.alert { background: #B4532A; color: #fff; }
+.delta.tag.none { color: var(--muted); }
+.hl-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.hl-row:first-of-type { border-top: none; }
+.hl-ic { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 12px; background: var(--tint); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; }
+.right-t { text-align: right; }
+.an-svg { width: 100%; height: auto; display: block; }
+.svg-val { font: 600 11px Inter, system-ui, sans-serif; fill: var(--ink); }
+.svg-val.soft { fill: var(--muted); font-weight: 500; }
+.svg-lab { font: 500 11px Inter, system-ui, sans-serif; fill: var(--muted); }
+.svg-lab.on { fill: var(--ink); font-weight: 700; }
+.legend-mini { gap: 6px; }
+.legend-mini i:nth-of-type(2) { margin-left: 10px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.sw.dash { background: transparent; border: 1.2px dashed var(--accent); }
+.rank-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.rank-row:nth-of-type(1) { border-top: none; }
+.rank-n { width: 16px; font-family: var(--font-head); font-weight: 600; color: var(--muted); text-align: center; }
+.an-empty { flex-direction: row; align-items: flex-start; gap: 12px; }
