@@ -573,7 +573,7 @@ function DayGrid({ ctx, list }) {
     const target = day === T ? nowMin - 60 : list.length ? toMin(list[0].time) - 30 : st;
     const main = el.closest('main') || document.scrollingElement;
     // espera a troca de tela (que volta a rolagem para o topo) antes de rolar
-    const t = setTimeout(() => { if (main && target > from + 120) { const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop + y(target); const head = main.querySelector('.ag-top'); main.scrollTo({ top: top - 24 - (head ? head.offsetHeight : 0) }); } }, 30);
+    const t = setTimeout(() => { if (!main) return; if (target <= from + 120) { main.scrollTo({ top: 0 }); return; } { const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop + y(target); const head = main.querySelector('.ag-top'); main.scrollTo({ top: top - 24 - (head ? head.offsetHeight : 0) }); } }, 30);
     return () => clearTimeout(t);
   }, [day]);
   const hours = [];
