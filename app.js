@@ -1,7 +1,7 @@
 import { html, render, useState, useEffect, useMemo, useRef } from './vendor/preact-htm.js';
 import * as S from './store.js';
 import {
-  WDS, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
+  WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, maskPhone, maskBday, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage,
@@ -378,7 +378,7 @@ function SheetRouter({ sheet, ctx }) {
   const M = {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
-    filters: FiltersSheet, appt: ApptMenu, install: InstallSheet, importWa: ImportSheet,
+    filters: FiltersSheet, appt: ApptMenu, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
     msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
   };
   const C = M[sheet.type];
@@ -601,14 +601,22 @@ function ApptMenu({ data, s, open, close, update, toast }) {
   </${Sheet}>`;
 }
 
+const AG_VIEW = 'mani:agendaView';
+const HOUR_PX = 64;
+const cap1 = (x) => x[0].toUpperCase() + x.slice(1);
+const fullDay = (id) => { const d = pd(id); const w = d.getDay(); return cap1(WDL[w]) + (w === 0 || w === 6 ? '' : '-feira') + ', ' + d.getDate() + ' de ' + MONTHS[d.getMonth()]; };
+const toT = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+
 function Agenda(ctx) {
   const { data, day, setDay, open } = ctx;
   const T = today();
+  const [view, setView] = useState(() => { try { return localStorage.getItem(AG_VIEW) || 'dia'; } catch (e) { return 'dia'; } });
+  const pickView = (v) => { setView(v); try { localStorage.setItem(AG_VIEW, v); } catch (e) { /* sem espaço */ } };
   const ws = addD(day, -pd(day).getDay());
   const count = (id) => data.appts.filter((a) => a.day === id).length;
   const list = data.appts.filter((a) => a.day === day).sort((a, b) => toMin(a.time) - toMin(b.time));
   const dayTotal = list.reduce((t, a) => t + (a.price || 0), 0);
-  return html`
+  return html`<div class="ag-top">
     <div class="row gap6">
       <button class="icon-btn boxed" aria-label="Semana anterior" onClick=${() => setDay(addD(day, -7))}><${Icon} d=${P.left} /></button>
       <button class="btn ghost grow cap" onClick=${() => open({ type: 'cal', mode: 'agenda', month: day.slice(0, 7) })}><${Icon} d=${P.cal} size=${16} /> ${MONTHS[pd(day).getMonth()]} ${pd(day).getFullYear()}</button>
@@ -622,13 +630,93 @@ function Agenda(ctx) {
         </button>`;
       })}
     </div>
-    <div class="row between">
-      <strong>${day === T ? 'Hoje, ' : ''}${dayLabel(day)}</strong>
-      ${day !== T ? html`<button class="link" onClick=${() => setDay(T)}>Voltar para hoje</button>` : list.length ? html`<span class="muted small">${money(dayTotal)} no dia</span>` : null}
+    <div class="row between ag-head">
+      <div class="col"><strong class="ag-day">${fullDay(day)}</strong>
+        <span class="muted small">${day === T ? 'Hoje · ' : ''}${list.length ? list.length + (list.length > 1 ? ' horários · ' : ' horário · ') + money(dayTotal) : 'Nenhum horário'}</span></div>
+      ${day !== T ? html`<button class="btn small ghost today-btn" onClick=${() => setDay(T)}>Hoje</button>` : null}
     </div>
+    </div>
+    <div class="seg two" role="tablist">${[['dia', 'Linha do tempo'], ['lista', 'Lista']].map(([id, label]) => html`<button role="tab" aria-selected=${view === id ? 'true' : 'false'} class=${view === id ? 'on' : ''} onClick=${() => pickView(id)}>${label}</button>`)}</div>
     <button class="btn primary" onClick=${() => open({ type: 'newAppt', day })}><${Icon} d=${P.plus} /> Novo horário</button>
-    ${list.length === 0 ? html`<p class="empty">Nenhum horário marcado neste dia.</p>` : null}
-    ${list.map((a) => html`<${ApptRow} key=${a.id} a=${a} ctx=${ctx} />`)}`;
+    ${view === 'dia' ? html`<${DayGrid} ctx=${ctx} list=${list} />` : html`
+      ${list.length === 0 ? html`<p class="empty">Nenhum horário marcado neste dia.</p>` : null}
+      ${list.map((a) => html`<${ApptRow} key=${a.id} a=${a} ctx=${ctx} />`)}`}`;
+}
+
+// Linha do tempo do dia: horas na lateral, atendimentos como blocos do tamanho da duração
+function DayGrid({ ctx, list }) {
+  const { data, day, open } = ctx;
+  const T = today();
+  const ref = useRef(null);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const st = toMin(data.settings.start || '08:00'), en = toMin(data.settings.end || '19:00');
+  let from = Math.floor(st / 60) * 60, to = Math.ceil(en / 60) * 60;
+  list.forEach((a) => { const b = toMin(a.time); from = Math.min(from, Math.floor(b / 60) * 60); to = Math.max(to, Math.ceil((b + (a.dur || 30)) / 60) * 60); });
+  if (to <= from) to = from + 60;
+  const y = (m) => ((m - from) / 60) * HOUR_PX;
+  // horários que se sobrepõem dividem a largura
+  const items = list.map((a) => ({ a, b: toMin(a.time), e: toMin(a.time) + (a.dur || 30), col: 0, cols: 1 }));
+  let group = [], gEnd = -1;
+  const close = () => { const n = Math.max(1, ...group.map((g) => g.col + 1)); group.forEach((g) => { g.cols = n; }); group = []; };
+  items.forEach((it) => {
+    if (it.b >= gEnd) { close(); gEnd = -1; }
+    const used = group.filter((g) => g.e > it.b).map((g) => g.col);
+    let c = 0; while (used.includes(c)) c++;
+    it.col = c; group.push(it); gEnd = Math.max(gEnd, it.e);
+  });
+  close();
+  const tapFree = (e) => {
+    if (e.target !== e.currentTarget) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const m = from + Math.floor(((e.clientY - r.top) / HOUR_PX) * 2) * 30;
+    if (m < from || m >= to) return;
+    open({ type: 'newAppt', day, time: toT(m) });
+  };
+  useEffect(() => {
+    // abre já perto do horário atual (hoje) ou do primeiro atendimento
+    const el = ref.current; if (!el) return;
+    const target = day === T ? nowMin - 60 : list.length ? toMin(list[0].time) - 30 : st;
+    const main = el.closest('main') || document.scrollingElement;
+    // espera a troca de tela (que volta a rolagem para o topo) antes de rolar
+    const t = setTimeout(() => { if (!main) return; if (target <= from + 120) { main.scrollTo({ top: 0 }); return; } { const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop + y(target); const head = main.querySelector('.ag-top'); main.scrollTo({ top: top - 24 - (head ? head.offsetHeight : 0) }); } }, 30);
+    return () => clearTimeout(t);
+  }, [day]);
+  const hours = [];
+  for (let m = from; m <= to; m += 60) hours.push(m);
+  return html`<div class="daygrid" ref=${ref} style=${{ height: y(to) + 'px' }}>
+    ${hours.map((m) => html`<div class="dg-hour" style=${{ top: y(m) + 'px' }}><span>${toT(m)}</span></div>`)}
+    ${(st > from || en < to) ? html`
+      ${st > from ? html`<div class="dg-off" style=${{ top: 0, height: y(st) + 'px' }} />` : null}
+      ${en < to ? html`<div class="dg-off" style=${{ top: y(en) + 'px', height: (y(to) - y(en)) + 'px' }} />` : null}` : null}
+    <div class="dg-area" onClick=${tapFree} aria-label="Toque num espaço livre para marcar">
+      ${items.map(({ a, b, e, col, cols }) => {
+        const h = Math.max(y(e) - y(b) - 3, 26);
+        const short = h < 44;
+        const late = !a.paid && (a.day < T || (a.day === T && e <= nowMin));
+        const cls = 'dg-ev' + (a.paid ? ' paid' : late ? ' due' : a.confirmed ? ' conf' : '') + (short ? ' short' : '');
+        const tag = a.paid ? 'Pago' : late ? 'A receber' : a.confirmed ? 'Confirmado' : 'A confirmar';
+        return html`<button key=${a.id} class=${cls} style=${{ top: y(b) + 1 + 'px', height: h + 'px', left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }} onClick=${() => open({ type: 'apptView', id: a.id })}>
+          <strong class="dg-name">${apptName(data, a)}</strong>
+          <span class="dg-time">${a.time}–${toT(e)}${short ? '' : ' · ' + tag}</span>
+          ${!short && h >= 70 && (a.services || []).length ? html`<span class="dg-svc">${a.services.join(' + ')}</span>` : null}
+        </button>`;
+      })}
+      ${day === T && nowMin >= from && nowMin <= to ? html`<div class="dg-now" style=${{ top: y(nowMin) + 'px' }} />` : null}
+    </div>
+  </div>
+  <p class="muted small center-t">Toque num espaço livre para marcar naquele horário.</p>`;
+}
+
+// Toque num bloco da linha do tempo: o card completo com as ações
+function ApptView(ctx) {
+  const { data, s, close } = ctx;
+  const a = data.appts.find((x) => x.id === s.id);
+  if (!a) return null;
+  return html`<${Sheet} title=${fullDay(a.day)} onClose=${close}>
+    <${ApptRow} a=${a} ctx=${ctx} />
+  </${Sheet}>`;
 }
 
 function CalSheet({ data, s, open, close, setDay }) {
@@ -667,7 +755,9 @@ function CalSheet({ data, s, open, close, setDay }) {
 function NewApptSheet(ctx) {
   const { data, s, open, close, update, toast, setDay, go, leadToClient } = ctx;
   const [st, setSt] = useState(() => ({
-    person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: '', manual: null, confirm: true,
+    person: s.person || '', query: '', services: s.services || [], day: s.day || today(), time: s.time || '',
+    // veio da linha do tempo: se o horário tocado não está entre os livres (já passou, por exemplo), entra como digitado
+    manual: s.time && !freeTimes(data, s.day || today(), 30).includes(s.time) ? s.time : null, confirm: true,
     newName: '', newPhone: '', done: null, pays: null, total: '', ...(s.keep || {}), ...(s.day ? { day: s.day } : {})
   }));
   const set = (p) => setSt((x) => ({ ...x, ...p }));
