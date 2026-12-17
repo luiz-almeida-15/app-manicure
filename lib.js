@@ -201,7 +201,6 @@ export const FIELDS = {
 const AG = ['nome', 'dia', 'horário', 'serviço', 'valor'];
 export const MSGS = {
   confirm: { group: 'Agenda', title: 'Ao marcar o horário', fields: [...AG, 'sinal'], note: 'Vai quando você marca um horário novo e deixa "Mandar mensagem no WhatsApp" ligado.', text: 'Agendamento confirmado! 💗\n\n✨ Detalhes do seu atendimento:\n\n📌 Serviço: [serviço]\n📅 Data: [dia]\n🕒 Horário: [horário]\n\nSobre a pontualidade: trabalhamos com uma tolerância máxima de 10 minutos de atraso. Após esse período, poderá ser necessário reavaliar a realização do atendimento, considerando os próximos horários agendados.\n\nPedimos, por gentileza, que se organize para chegar no horário marcado, respeitando o tempo reservado especialmente para você.\n\nQualquer dúvida, pode falar comigo por aqui!' },
-  deposit: { group: 'Agenda', title: 'Pedido de sinal', fields: ['nome', 'sinal', 'valor'], note: 'Vai no fim da mensagem "Ao marcar o horário" quando "Pedir sinal" está ligado.', text: 'Para garantir o horário, peço um sinal de [sinal] no Pix. Ele é descontado no dia.' },
   presence: { group: 'Agenda', title: 'Confirmação de presença', fields: [...AG, 'sinal'], note: 'Vai pelo botão Confirmar no horário já marcado, na Agenda e no Início.', text: 'Oi, [nome]! Passando para confirmar seu horário de [dia] às [horário] ([serviço]). Posso contar com você? Me responde aqui, por favor.' },
   remind: { group: 'Agenda', title: 'Lembrete da véspera', fields: AG, text: 'Oi, [nome]! Lembrete: [dia] às [horário] tem seu horário de [serviço]. Qualquer imprevisto me avisa, tá? Até lá!' },
   resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
@@ -238,13 +237,8 @@ export const dayWord = (x) => (x === today() ? 'hoje, ' + dm(x) : x === addD(tod
 export const apptVals = (name, day, time, svc, price) => ({ nome: first(name), dia: dayWord(day), 'horário': time, 'serviço': svc, valor: money(price) });
 export const personVals = (name, fav, interest) => ({ nome: first(name), 'serviço': (fav || 'as unhas').toLowerCase(), interesse: (interest || 'o atendimento').toLowerCase() });
 
-// Confirmação + pedido de sinal (quando ligado)
-export function confirmText(settings, vals) {
-  const dep = settings.deposit || {};
-  const v = { ...vals, sinal: money(num(dep.value)) };
-  const base = msgText(settings, 'confirm', v);
-  return dep.on ? base + '\n\n' + msgText(settings, 'deposit', v) : base;
-}
+// Mensagem de agendamento. O sinal não é mais colado no fim (Luiz pediu); quem quiser usa o campo [sinal] no texto.
+export const confirmText = (settings, vals) => msgText(settings, 'confirm', { ...vals, sinal: money(num((settings.deposit || {}).value)) });
 
 // Confirmação de presença (botão Confirmar no horário já marcado). [sinal] também funciona aqui.
 export const presenceText = (settings, vals) => msgText(settings, 'presence', { ...vals, sinal: money(num((settings.deposit || {}).value)) });

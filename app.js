@@ -216,7 +216,7 @@ function Onboarding({ data, update, user }) {
         <${Field} label="Termina"><input type="time" step="1800" value=${end} onChange=${(e) => setEnd(e.target.value)} /></${Field}>
       </div>
       <div class="card">
-        <div class="row between gap"><div class="col"><strong>Pedir sinal para marcar</strong><span class="muted small">Entra na mensagem de quando você marca o horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => setDep({ ...dep, on: !dep.on })} /></div>
+        <div class="row between gap"><div class="col"><strong>Pedir sinal para marcar</strong><span class="muted small">Aparece no horário. Para pôr nas mensagens, use o campo [sinal].</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => setDep({ ...dep, on: !dep.on })} /></div>
         ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${dep.value} onInput=${(e) => setDep({ ...dep, value: e.target.value })} /></div></${Field}>` : null}
       </div>
     ` : null}
@@ -240,7 +240,7 @@ function Onboarding({ data, update, user }) {
       <p class="muted">Estes textos abrem prontos no WhatsApp. Escreva do seu jeito: os campos entre colchetes, como [nome] e [horário], o app troca sozinho.</p>
       ${OB_MSGS.map((k) => html`<div class="stack tight" key=${k}>
         <${Field} label=${MSGS[k].title}><textarea rows="4" value=${msgs[k]} onInput=${(e) => setMsgs({ ...msgs, [k]: e.target.value })} /></${Field}>
-        <span class="muted small">Exemplo: ${fillMsg(msgs[k] || MSGS[k].text, SAMPLE)}${k === 'confirm' && dep.on ? ' ' + fillMsg(msgTpl(data.settings, 'deposit'), SAMPLE) : ''}</span>
+        <span class="muted small">Exemplo: ${fillMsg(msgs[k] || MSGS[k].text, SAMPLE)}</span>
       </div>`)}
       <p class="muted small">Lembrete, aniversário, cliente sumida e as outras ficam em Minha conta > Minhas mensagens.</p>
     ` : null}
@@ -547,7 +547,7 @@ function ApptRow({ a, ctx, compact }) {
   };
   const late = toMin(a.time) + (a.dur || 30) <= new Date().getHours() * 60 + new Date().getMinutes() && a.day === today();
   const status = !a.paid && (late || a.day < today()) ? ['A receber', '#FDF0DC', '#8A5300'] : [st, bg, fg];
-  const sinal = !a.paid && data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))} pedido ao marcar</span>` : null;
+  const sinal = !a.paid && data.settings.deposit.on ? html`<span class="small amber">Sinal de ${money(num(data.settings.deposit.value))}</span>` : null;
   const actions = html`<div class="row gap wrap">
       ${!a.confirmed ? html`<button class="btn small wa" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
       <button class="btn small primary grow" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
@@ -1479,7 +1479,7 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDe
     <${Field} label="Seu nome"><input value=${data.profile.name} onInput=${(e) => update((n) => { n.profile.name = e.target.value; })} /></${Field}>
     ${S.CLOUD ? html`<p class="muted small">Entrou como ${user.email}. ${sync === 'expired' ? 'A sessão expirou: saia e entre de novo para voltar a salvar na nuvem.' : sync === 'offline' ? 'Sem internet agora: os dados sobem quando a conexão voltar.' : sync === 'saving' ? 'Salvando…' : 'Tudo salvo na nuvem.'}</p>` : html`<p class="notice small">Modo de teste: os dados ficam só neste aparelho.</p>`}
     <div class="section">
-      <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Entra na mensagem de quando você marca o horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
+      <div class="row between"><div class="col"><strong>Pedir sinal</strong><span class="muted small">Aparece no horário. Para pôr nas mensagens, use o campo [sinal].</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => update((n) => { n.settings.deposit.on = !dep.on; })} /></div>
       ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${fmt2(num(dep.value))} onChange=${(e) => update((n) => { n.settings.deposit.value = num(e.target.value); })} /></div></${Field}>` : null}
     </div>
     <div class="section"><h3>O Recebido conta pelo</h3>
@@ -1562,11 +1562,10 @@ function MsgEditSheet({ data, s, update, open, close, toast }) {
     toast(!text.trim() ? 'Mensagem vazia: voltei para o texto padrão.' : 'Mensagem salva. O app vai usar esse texto daqui pra frente.');
     back();
   };
-  const dep = data.settings.deposit;
   return html`<${Sheet} title=${m.title} onClose=${back} footer=${html`
       <button class="btn primary" onClick=${save}>Salvar</button>
       ${!isDefault ? html`<button class="btn ghost" onClick=${() => setText(m.text)}>Voltar ao texto padrão</button>` : null}`}>
-    ${m.note ? html`<p class="muted small">${m.note}${s.key === 'deposit' && !dep.on ? ' Hoje está desligado (Minha conta > Pedir sinal).' : ''}</p>` : null}
+    ${m.note ? html`<p class="muted small">${m.note}</p>` : null}
     <textarea ref=${ref} class="msg" rows="6" aria-label="Texto da mensagem" value=${text} onInput=${(e) => setText(e.target.value)} />
     <div class="section"><h3>Toque para colocar no texto</h3>
       <div class="stack tight">${m.fields.map((f) => html`<div class="row gap start">
@@ -1575,7 +1574,7 @@ function MsgEditSheet({ data, s, update, open, close, toast }) {
       ${unknown.length ? html`<p class="error small">${unknown.join(', ')} não ${unknown.length > 1 ? 'são campos' : 'é um campo'} do app e vai sair escrito assim. Use um dos campos acima.</p>` : null}
     </div>
     <div class="section"><h3>Exemplo de como fica</h3>
-      <div class="preview">${fillMsg(text, SAMPLE)}${s.key === 'confirm' && dep.on ? '\n\n' + msgText(data.settings, 'deposit', { ...SAMPLE, sinal: money(num(dep.value)) }) : ''}</div>
+      <div class="preview">${fillMsg(text, SAMPLE)}</div>
     </div>
   </${Sheet}>`;
 }
