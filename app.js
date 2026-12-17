@@ -148,6 +148,112 @@ function NewPassword({ onDone }) {
 }
 
 // =====================================================================
+// PRIMEIROS PASSOS (conta nova): nome, horário, serviços e mensagens
+// =====================================================================
+const OB_STEPS = ['Você', 'Horário', 'Serviços', 'Mensagens'];
+const OB_MSGS = ['confirm', 'lead'];
+
+function Onboarding({ data, update, user }) {
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState(data.profile.name || user.name || '');
+  const [start, setStart] = useState(data.settings.start || '08:00');
+  const [end, setEnd] = useState(data.settings.end || '19:00');
+  const [dep, setDep] = useState(() => ({ on: !!(data.settings.deposit || {}).on, value: fmt2(num((data.settings.deposit || {}).value || 20)) }));
+  const [svcs, setSvcs] = useState(() => data.services.map((x) => ({ id: x.id, name: x.name, price: fmt2(x.price), dur: String(x.dur), on: true })));
+  const [msgs, setMsgs] = useState(() => Object.fromEntries(OB_MSGS.map((k) => [k, msgTpl(data.settings, k)])));
+  const [err, setErr] = useState('');
+  const top = useRef(null);
+  useEffect(() => { if (top.current) top.current.scrollIntoView({ block: 'start' }); setErr(''); }, [step]);
+
+  const setSvc = (i, p) => setSvcs((l) => l.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const addSvc = () => setSvcs((l) => [...l, { id: uid(), name: '', price: '', dur: '60', on: true, isNew: true }]);
+
+  const finish = (skip) => {
+    update((n) => {
+      if (!skip) {
+        n.profile.name = name.trim();
+        n.settings.start = start || '08:00';
+        n.settings.end = end || '19:00';
+        n.settings.deposit = { on: dep.on, value: num(dep.value) || 20 };
+        n.services = svcs.filter((x) => x.on && x.name.trim()).map((x) => {
+          const old = n.services.find((y) => y.id === x.id) || {};
+          return { ...old, id: x.id, name: x.name.trim(), price: num(x.price), dur: parseInt(x.dur, 10) > 0 ? parseInt(x.dur, 10) : 60 };
+        });
+        n.settings.msgs = n.settings.msgs || {};
+        OB_MSGS.forEach((k) => { const t = (msgs[k] || '').trim(); if (!t || t === MSGS[k].text) delete n.settings.msgs[k]; else n.settings.msgs[k] = t; });
+      }
+      n.settings.servicesChecked = !skip;
+      n.settings.onboarded = true;
+    });
+  };
+
+  const next = () => {
+    if (step === 0 && !name.trim()) return setErr('Digite seu nome.');
+    if (step === 1 && start && end && toMin(end) <= toMin(start)) return setErr('O horário de terminar precisa ser depois do de começar.');
+    if (step === 2) {
+      const on = svcs.filter((x) => x.on && x.name.trim());
+      if (!on.length) return setErr('Deixe pelo menos um serviço marcado (dá para mudar depois).');
+      if (on.some((x) => !(parseInt(x.dur, 10) > 0))) return setErr('Coloque quantos minutos cada serviço leva.');
+    }
+    if (step === OB_STEPS.length - 1) return finish(false);
+    setStep(step + 1);
+  };
+
+  const durIn = (i, x) => html`<input inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="60" aria-label=${'Duração de ' + (x.name || 'serviço') + ' em minutos'} value=${x.dur} onInput=${(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 3); e.target.value = d; setSvc(i, { dur: d }); }} />`;
+
+  return html`<div class="login onb"><div class="login-card" ref=${top}>
+    <div class="onb-steps" aria-label=${'Passo ' + (step + 1) + ' de ' + OB_STEPS.length}>${OB_STEPS.map((t, i) => html`<span class=${'onb-dot' + (i <= step ? ' on' : '')} title=${t} />`)}</div>
+    ${step === 0 ? html`
+      <h1>Boas-vindas!</h1>
+      <p class="muted">Em 4 passos rápidos o app fica com a sua cara. Tudo isso dá para mudar depois em Minha conta.</p>
+      <${Field} label="Seu nome" hint="Aparece no topo do app."><input value=${name} autocomplete="name" onInput=${(e) => setName(e.target.value)} /></${Field}>
+    ` : null}
+    ${step === 1 ? html`
+      <h1>Seu horário</h1>
+      <p class="muted">A agenda só oferece horários livres dentro deste intervalo.</p>
+      <div class="grid2">
+        <${Field} label="Começa"><input type="time" step="1800" value=${start} onChange=${(e) => setStart(e.target.value)} /></${Field}>
+        <${Field} label="Termina"><input type="time" step="1800" value=${end} onChange=${(e) => setEnd(e.target.value)} /></${Field}>
+      </div>
+      <div class="card">
+        <div class="row between gap"><div class="col"><strong>Pedir sinal para marcar</strong><span class="muted small">Entra na mensagem de confirmação do horário.</span></div><${Toggle} label="Pedir sinal" on=${dep.on} onClick=${() => setDep({ ...dep, on: !dep.on })} /></div>
+        ${dep.on ? html`<${Field} label="Valor do sinal"><div class="money-in wide"><span>R$</span><input inputmode="decimal" value=${dep.value} onInput=${(e) => setDep({ ...dep, value: e.target.value })} /></div></${Field}>` : null}
+      </div>
+    ` : null}
+    ${step === 2 ? html`
+      <h1>Seus serviços</h1>
+      <p class="muted">Desmarque o que você não faz e ajuste preço e duração. A agenda usa a duração e o caixa usa o preço.</p>
+      <div class="stack">${svcs.map((x, i) => html`<div class=${'card onb-svc' + (x.on ? '' : ' off')} key=${x.id}>
+        <div class="row gap">
+          <${Toggle} label=${'Faço ' + (x.name || 'este serviço')} on=${x.on} onClick=${() => setSvc(i, { on: !x.on })} />
+          ${x.isNew ? html`<input class="onb-name" placeholder="Nome do serviço" aria-label="Nome do serviço" value=${x.name} onInput=${(e) => setSvc(i, { name: e.target.value })} />` : html`<strong class="grow">${x.name}</strong>`}
+        </div>
+        ${x.on ? html`<div class="grid2">
+          <${Field} label="Preço"><div class="money-in wide"><span>R$</span><input inputmode="decimal" placeholder="0,00" value=${x.price} onInput=${(e) => setSvc(i, { price: e.target.value })} /></div></${Field}>
+          <${Field} label="Duração (min)">${durIn(i, x)}</${Field}>
+        </div>` : null}
+      </div>`)}</div>
+      <button type="button" class="btn ghost" onClick=${addSvc}><${Icon} d=${P.plus} /> Outro serviço</button>
+    ` : null}
+    ${step === 3 ? html`
+      <h1>Suas mensagens</h1>
+      <p class="muted">Estes textos abrem prontos no WhatsApp. Escreva do seu jeito: os campos entre colchetes, como [nome] e [horário], o app troca sozinho.</p>
+      ${OB_MSGS.map((k) => html`<div class="stack tight" key=${k}>
+        <${Field} label=${MSGS[k].title}><textarea rows="4" value=${msgs[k]} onInput=${(e) => setMsgs({ ...msgs, [k]: e.target.value })} /></${Field}>
+        <span class="muted small">Exemplo: ${fillMsg(msgs[k] || MSGS[k].text, SAMPLE)}${k === 'confirm' && dep.on ? ' ' + fillMsg(msgTpl(data.settings, 'deposit'), SAMPLE) : ''}</span>
+      </div>`)}
+      <p class="muted small">Lembrete, aniversário, cliente sumida e as outras ficam em Minha conta > Minhas mensagens.</p>
+    ` : null}
+    ${err ? html`<p class="error" role="alert">${err}</p>` : null}
+    <button class="btn primary" onClick=${next}>${step === OB_STEPS.length - 1 ? 'Começar a usar' : 'Continuar'}</button>
+    <div class="login-links">
+      ${step > 0 ? html`<button class="link" onClick=${() => setStep(step - 1)}>Voltar</button>` : html`<span />`}
+      <button class="link" onClick=${() => finish(true)}>Pular por agora</button>
+    </div>
+  </div></div>`;
+}
+
+// =====================================================================
 // APP
 // =====================================================================
 function Root() {
@@ -187,10 +293,10 @@ function Root() {
   if (phase === 'boot' || phase === 'loading') return html`<div class="center muted">Carregando…</div>`;
   if (phase === 'recovery') return html`<${NewPassword} onDone=${() => start(S.currentUser())} />`;
   if (phase === 'login' || !data) return html`<${Login} notice=${notice} onIn=${(u, name) => start(u, name)} />`;
-  return html`<${Main} user=${user} data=${data} setData=${setData} onSignOut=${async () => { await S.signOut(); setData(null); setUser(null); setPhase('login'); }} />`;
+  return html`<${Main} user=${user} data=${data} setData=${setData} onSignOut=${async () => { await S.signOut(); setData(null); setUser(null); setPhase('login'); }} onDeleted=${() => { setData(null); setUser(null); setNotice('Sua conta e todos os dados foram apagados.'); setPhase('login'); }} />`;
 }
 
-function Main({ user, data, setData, onSignOut }) {
+function Main({ user, data, setData, onSignOut, onDeleted }) {
   const [screen, setScreen] = useState('inicio');
   const [hint, setHint] = useState(null); // pedido de um atalho para a tela aberta (ex.: abrir "A receber" no Caixa)
   const [sheet, setSheet] = useState(null);
@@ -222,7 +328,7 @@ function Main({ user, data, setData, onSignOut }) {
   const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
-  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, screen, hint };
+  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint };
 
   // Converte lead em cliente (sem duplicar)
   ctx.leadToClient = (n, leadId) => {
@@ -239,6 +345,7 @@ function Main({ user, data, setData, onSignOut }) {
   };
 
   const titles = { inicio: data.profile.name ? 'Olá, ' + first(data.profile.name) + '!' : 'Olá! Seu dia', agenda: 'Agenda', leads: 'Leads', clientes: 'Clientes', fin: 'Caixa', servicos: 'Serviços e preços' };
+  if (data.settings.onboarded === false) return html`<${Onboarding} data=${data} update=${update} user=${user} />`;
   const TABS = [['inicio', 'Início'], ['agenda', 'Agenda'], ['leads', 'Leads'], ['clientes', 'Clientes'], ['fin', 'Caixa']];
 
   return html`<div class="app">
@@ -1365,7 +1472,7 @@ function ServiceForm({ data, s, close, update, toast }) {
 // =====================================================================
 // MINHA CONTA
 // =====================================================================
-function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
+function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDeleted }) {
   const dep = data.settings.deposit;
   return html`<${Sheet} title="Minha conta" onClose=${close}>
     <${Field} label="Seu nome"><input value=${data.profile.name} onInput=${(e) => update((n) => { n.profile.name = e.target.value; })} /></${Field}>
@@ -1390,7 +1497,29 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut }) {
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
     </div>
+    ${S.CLOUD ? html`<${DeleteAccount} onDeleted=${onDeleted} />` : null}
   </${Sheet}>`;
+}
+
+// Apagar a conta: some tudo (agenda, clientes, leads, caixa) e o e-mail fica livre
+function DeleteAccount({ onDeleted }) {
+  const [ask, setAsk] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const ok = norm(typed).trim() === 'apagar';
+  const go = async () => {
+    setBusy(true); setErr('');
+    try { await S.deleteAccount(); onDeleted(); } catch (x) { setErr(x.message); setBusy(false); }
+  };
+  if (!ask) return html`<button class="link danger-link" onClick=${() => setAsk(true)}>Apagar minha conta</button>`;
+  return html`<div class="card tint">
+    <strong>Apagar a conta e todos os dados?</strong>
+    <span class="small">Agenda, clientes, leads, caixa e gastos somem para sempre, em todos os aparelhos. Não dá para desfazer.</span>
+    <${Field} label='Para confirmar, digite APAGAR'><input autocapitalize="characters" value=${typed} onInput=${(e) => setTyped(e.target.value)} /></${Field}>
+    ${err ? html`<p class="error" role="alert">${err}</p>` : null}
+    <div class="row gap"><button type="button" class="btn small danger" disabled=${!ok || busy} onClick=${go}>${busy ? 'Apagando…' : 'Apagar para sempre'}</button><button type="button" class="btn small ghost" onClick=${() => { setAsk(false); setTyped(''); }}>Não</button></div>
+  </div>`;
 }
 
 // ---------- Minhas mensagens ----------

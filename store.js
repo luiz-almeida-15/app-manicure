@@ -130,9 +130,24 @@ function signOutLocal() {
 }
 
 export async function signOut() {
+  // celular dividido: ao sair, os dados já salvos na nuvem não ficam guardados no aparelho
+  // (se algo ainda não subiu, fica guardado para subir quando ela entrar de novo)
+  if (CLOUD && session && !isDirty(session.user.id)) localStorage.removeItem(localKey(session.user.id));
   if (CLOUD && session) {
     try { await call('/auth/v1/logout', { method: 'POST', headers: hdr(session.access_token) }); } catch (e) { /* tudo bem */ }
   }
+  signOutLocal();
+}
+
+// Apaga a conta e todos os dados dela (função delete_my_account do supabase.sql)
+export async function deleteAccount() {
+  if (!CLOUD) return;
+  const t = await token();
+  const uid = session.user.id;
+  try { await call('/rest/v1/rpc/delete_my_account', { method: 'POST', headers: hdr(t), body: '{}' }); }
+  catch (e) { if (e.status === 404) throw new Error('Ainda não dá para apagar a conta por aqui. Fale com o suporte do app.'); throw e; }
+  clearTimeout(timer); pending = null;
+  localStorage.removeItem(localKey(uid)); localStorage.removeItem(dirtyKey(uid));
   signOutLocal();
 }
 

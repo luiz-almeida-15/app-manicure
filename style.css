@@ -265,3 +265,15 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 /* nada de marrom, verde ou cinza em cima do rosé: textos ficam claros em qualquer fundo rosé */
 :is(.appt.hero, .card.dark, .card.stat.dark-stat, .wday.on, .cday.on, .pill.on, .btn.primary, .btn.ghost.on) :is(.amber, .green, .muted, .small, .tiny):not(.btn) { color: var(--on-hero-muted) !important; }
 :is(.appt.hero, .card.dark, .card.stat.dark-stat) .amber { color: #fff !important; font-weight: 500; }
+
+/* primeiros passos (conta nova) */
+.onb { align-items: flex-start; }
+.onb-steps { display: flex; gap: 6px; }
+.onb-dot { flex: 1; height: 5px; border-radius: 3px; background: var(--line2); }
+.onb-dot.on { background: var(--accent); }
+.onb-svc { gap: 8px; padding: 12px; }
+.onb-svc.off { background: transparent; border: 1px dashed var(--line2); box-shadow: none; }
+.onb-svc.off strong { color: var(--muted); text-decoration: line-through; }
+.onb-svc input:not([type]), .onb-name { min-height: 44px; }
+.onb-name { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 12px; padding: 8px 12px; background: var(--surf); }
+.danger-link { color: #B3261E; align-self: center; }
