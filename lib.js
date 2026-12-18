@@ -81,6 +81,13 @@ export function maskPhone(v) {
   if (d.length <= 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
   return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
 }
+// Aniversário válido (dd/mm que existe; 29/02 vale)
+export function bdayOk(v) {
+  if (!v) return true;
+  const m = /^(\d{2})\/(\d{2})$/.exec(v); if (!m) return false;
+  const d = +m[1], mo = +m[2];
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+}
 export function maskBday(v) {
   const d = String(v || '').replace(/\D/g, '').slice(0, 4);
   return d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
@@ -97,7 +104,7 @@ export function emptyData(name) {
     profile: { name: name || '' },
     settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false, onboarded: false },
     services: DEFAULT_SERVICES.map((s) => ({ ...s, id: uid() })),
-    clients: [], leads: [], appts: [], purchases: []
+    clients: [], leads: [], appts: [], purchases: [], cancels: []
   };
 }
 
@@ -178,15 +185,17 @@ export function clientProfiles(data) {
     history.forEach((h) => { if (!h.before) (h.service || '').split(' + ').forEach((s) => { if (s) count[s] = (count[s] || 0) + 1; }); });
     const fav = Object.keys(count).sort((a, b) => count[b] - count[a])[0] || c.interest || '';
     const spent = mine.reduce((t, a) => t + (a.price || 0), 0);
-    const visits = mine.length + (c.visitsBefore ? Number(c.visitsBefore) : 0);
+    const visits = mine.length + (c.visitsBefore ? Number(c.visitsBefore) : 0) + (history.some((h) => h.before) ? 1 : 0);
     const lastPay = mine.find((a) => a.pays && a.pays[0]);
     const method = lastPay ? lastPay.pays[0].method : '';
     let bdIn = 999;
     if (/^\d{2}\/\d{2}$/.test(c.bday || '')) {
       const [d, m] = c.bday.split('/').map(Number);
       const now = pd(T);
-      let bd = new Date(now.getFullYear(), m - 1, d);
-      if (bd < now) bd = new Date(now.getFullYear() + 1, m - 1, d);
+      // 29/02 em ano que não é bissexto: comemora em 28/02 (e não em 1/03)
+      const at = (y) => new Date(y, m - 1, m === 2 && d === 29 && new Date(y, 1, 29).getMonth() !== 1 ? 28 : d);
+      let bd = at(now.getFullYear());
+      if (bd < now) bd = at(now.getFullYear() + 1);
       bdIn = Math.round((bd - now) / 86400000);
     }
     const due = every !== null && !none ? addD(dates[0], every) : null;
@@ -283,7 +292,7 @@ export function clientMessage(c, settings) {
 // ---------- vários aparelhos ----------
 // Cada item (cliente, lead, horário, gasto, serviço) guarda quando mudou (u). O que foi apagado fica anotado em del.
 // Assim, quando dois aparelhos salvam, o app junta os dois em vez de um apagar o que o outro fez.
-export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services'];
+export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services', 'cancels'];
 const PARTS = ['settings', 'profile'];
 
 export function stampChanges(prev, next, now = Date.now()) {

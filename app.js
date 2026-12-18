@@ -3,7 +3,7 @@ import * as S from './store.js';
 import {
   WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, presenceText, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
-  money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
+  money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, bdayOk, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
@@ -351,6 +351,7 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
     }
     l.stage = 2; l.clientId = c.id;
     n.appts.forEach((a) => { if (a.leadId === l.id) { a.clientId = c.id; } });
+    (n.cancels || []).forEach((x) => { if (x.leadId === l.id) x.clientId = c.id; });
     return c;
   };
 
@@ -574,8 +575,9 @@ function ApptRow({ a, ctx, compact }) {
     : (data.settings.deposit || {}).on && depV > 0 && !(late || a.day < today()) ? html`<button type="button" class="sinal-btn small amber" onClick=${markDep}>Sinal de ${money(depV)} · marcar recebido</button>` : null;
   const clash = clashOf(data, a);
   const clashTxt = clash ? html`<span class="small amber">Bate com ${first(apptName(data, clash))} (${clash.time}–${toT(toMin(clash.time) + (clash.dur || 30))})</span>` : null;
+  const gone = late || a.day < today(); // já passou: só faz sentido Marcar pago
   const actions = html`<div class="row gap wrap">
-      ${!a.confirmed ? html`<button class="btn small wa" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
+      ${gone ? null : !a.confirmed ? html`<button class="btn small wa" onClick=${confirm}><${Icon} d=${P.wa} size=${16} /> Confirmar</button>` : html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'remind', title: 'Lembrete', to: name, phone, make: (cfg) => msgText(cfg, 'remind', vals()) })}><${Icon} d=${P.wa} size=${16} /> Lembrete</button>`}
       <button class="btn small primary grow" onClick=${() => open({ type: 'pay', id: a.id })}>Marcar pago</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'appt', id: a.id })}>Mais</button>
     </div>`;
@@ -612,19 +614,38 @@ function ApptMenu({ data, s, open, close, update, toast }) {
   const a = data.appts.find((x) => x.id === s.id);
   if (!a) return null;
   const name = apptName(data, a);
+  // desfazer pagamento: volta os serviços e o valor de antes; lançamento de atendimento passado só pode ser apagado
+  const undoPay = () => {
+    update((n) => {
+      const x = n.appts.find((y) => y.id === a.id);
+      x.paid = false; x.pays = []; delete x.paidAt; delete x.items;
+      if (x.orig) { x.services = x.orig.services; x.price = x.orig.price; delete x.orig; }
+    });
+    toast('Pagamento desfeito.'); close();
+  };
+  // cancelar: guarda o motivo (desmarcou ou faltou) para a ficha da cliente; o horário sai da agenda
+  const cancel = (reason) => {
+    let back = false;
+    update((n) => {
+      n.appts = n.appts.filter((y) => y.id !== a.id);
+      if (reason) { n.cancels = n.cancels || []; n.cancels.push({ id: uid(), apptId: a.id, clientId: a.clientId || null, leadId: a.leadId || null, name, day: a.day, time: a.time, services: a.services || [], price: a.price || 0, reason, at: new Date().toISOString() }); }
+      // lead que só tinha este horário volta para Interessada (e aparece para retornar hoje)
+      const l = a.leadId && n.leads.find((y) => y.id === a.leadId);
+      if (l && l.stage === 1 && !n.appts.some((y) => y.leadId === l.id)) { l.stage = 0; l.ret = today(); back = true; }
+    });
+    toast((a.paid ? 'Atendimento apagado.' : reason === 'faltou' ? 'Anotado: ' + first(name) + ' faltou.' : 'Horário cancelado.') + (back ? ' ' + first(name) + ' voltou para Interessadas.' : ''));
+    close();
+  };
   return html`<${Sheet} title=${name + ' · ' + a.time} onClose=${close}>
     <p class="muted small">${dayLabel(a.day)} · ${(a.services || []).join(' + ')} · ${money(a.price)}</p>
     <div class="stack">
       ${!a.paid ? html`<button class="btn ghost" onClick=${() => open({ type: 'resched', id: a.id })}>Remarcar</button>` : null}
-      ${a.paid ? html`<button class="btn ghost" onClick=${() => { update((n) => { const x = n.appts.find((y) => y.id === a.id); x.paid = false; x.pays = []; }); toast('Pagamento desfeito.'); close(); }}>Desfazer pagamento</button>` : null}
+      ${a.paid && !a.past ? html`<button class="btn ghost" onClick=${undoPay}>Desfazer pagamento</button>` : null}
       ${!a.paid && a.deposit ? html`<button class="btn ghost" onClick=${() => { update((n) => { const x = n.appts.find((y) => y.id === a.id); delete x.deposit; }); toast('Sinal desmarcado.'); close(); }}>Desfazer "sinal recebido"</button>` : null}
       ${a.clientId ? html`<button class="btn ghost" onClick=${() => open({ type: 'client', id: a.clientId })}>Ver ficha da cliente</button>` : null}
-      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>Cancelar horário</button>` : html`<div class="card tint"><strong>Cancelar este horário?</strong>${a.deposit && !a.paid ? html`<span class="small">Ela já pagou ${money(a.deposit.amount)} de sinal. Se for ficar com ele, lance como serviço avulso; se for devolver, combine com ela.</span>` : null}<div class="row gap"><button class="btn small danger" onClick=${() => { let back = false; update((n) => {
-          n.appts = n.appts.filter((y) => y.id !== a.id);
-          // lead que só tinha este horário volta para Interessada (e aparece para retornar hoje)
-          const l = a.leadId && n.leads.find((y) => y.id === a.leadId);
-          if (l && l.stage === 1 && !n.appts.some((y) => y.leadId === l.id)) { l.stage = 0; l.ret = today(); back = true; }
-        }); toast(back ? 'Horário cancelado. ' + first(name) + ' voltou para Interessadas.' : 'Horário cancelado.'); close(); }}>Sim, cancelar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
+      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>${a.paid ? (a.past ? 'Apagar este lançamento' : 'Apagar atendimento') : 'Cancelar horário'}</button>`
+        : a.paid ? html`<div class="card tint"><strong>Apagar este atendimento?</strong><span class="small">Ele sai do caixa, da ficha e da agenda. Não dá para desfazer.</span><div class="row gap"><button class="btn small danger" onClick=${() => cancel('')}>Sim, apagar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`
+        : html`<div class="card tint"><strong>Cancelar este horário?</strong><span class="small">Fica anotado na ficha dela se desmarcou ou faltou.</span>${a.deposit ? html`<span class="small">Ela já pagou ${money(a.deposit.amount)} de sinal. Se for ficar com ele, lance como serviço avulso; se for devolver, combine com ela.</span>` : null}<div class="row gap wrap"><button class="btn small danger" onClick=${() => cancel('desmarcou')}>Ela desmarcou</button><button class="btn small danger" onClick=${() => cancel('faltou')}>Ela faltou</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
     </div>
   </${Sheet}>`;
 }
@@ -667,9 +688,11 @@ function Agenda(ctx) {
       ${day !== T ? html`<button class="btn small ghost today-btn" onClick=${() => setDay(T)}>Hoje</button>` : null}
     </div>
     ${clashes.length ? html`<p class="dg-warn" role="note">Horários batendo: ${clashes.join('; ')}.</p>` : null}
+    <div class="row gap6 ag-tools">
+      <div class="seg two grow" role="tablist">${[['dia', 'Linha do tempo'], ['lista', 'Lista']].map(([id, label]) => html`<button role="tab" aria-selected=${view === id ? 'true' : 'false'} class=${view === id ? 'on' : ''} onClick=${() => pickView(id)}>${label}</button>`)}</div>
+      <button class="btn primary small ag-new" onClick=${() => open({ type: 'newAppt', day })}><${Icon} d=${P.plus} /> Novo</button>
     </div>
-    <div class="seg two" role="tablist">${[['dia', 'Linha do tempo'], ['lista', 'Lista']].map(([id, label]) => html`<button role="tab" aria-selected=${view === id ? 'true' : 'false'} class=${view === id ? 'on' : ''} onClick=${() => pickView(id)}>${label}</button>`)}</div>
-    <button class="btn primary" onClick=${() => open({ type: 'newAppt', day })}><${Icon} d=${P.plus} /> Novo horário</button>
+    </div>
     ${view === 'dia' ? html`<${DayGrid} ctx=${ctx} list=${list} />` : html`
       ${list.length === 0 ? html`<p class="empty">Nenhum horário marcado neste dia.</p>` : null}
       ${list.map((a) => html`<${ApptRow} key=${a.id} a=${a} ctx=${ctx} />`)}`}`;
@@ -721,7 +744,7 @@ function DayGrid({ ctx, list }) {
     ${(st > from || en < to) ? html`
       ${st > from ? html`<div class="dg-off" style=${{ top: 0, height: y(st) + 'px' }} />` : null}
       ${en < to ? html`<div class="dg-off" style=${{ top: y(en) + 'px', height: (y(to) - y(en)) + 'px' }} />` : null}` : null}
-    <div class="dg-area" onClick=${tapFree} aria-label="Toque num espaço livre para marcar">
+    <div class="dg-area" onClick=${tapFree} aria-hidden="true">
       ${items.map(({ a, b, e, col, cols }) => {
         const h = Math.max(Math.min(y(e), y(to)) - y(b) - 3, 26);
         const short = h < 44;
@@ -729,7 +752,7 @@ function DayGrid({ ctx, list }) {
         const late = !a.paid && (a.day < T || (a.day === T && e <= nowMin));
         const cls = 'dg-ev' + (a.paid ? ' paid' : late ? ' due' : a.confirmed ? ' conf' : '') + (short ? ' short' : '');
         const tag = a.paid ? 'Pago' : late ? 'A receber' : a.confirmed ? 'Confirmado' : 'A confirmar';
-        return html`<button key=${a.id} class=${cls} style=${{ top: y(b) + 1 + 'px', height: h + 'px', left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }} onClick=${() => open({ type: 'apptView', id: a.id })}>
+        return html`<button key=${a.id} class=${cls} aria-label=${apptName(data, a) + ', ' + a.time + ' a ' + toT(e) + ', ' + tag} title=${apptName(data, a) + ' · ' + a.time + '–' + toT(e) + ' · ' + tag} style=${{ top: y(b) + 1 + 'px', height: h + 'px', left: `calc(${(col / cols) * 100}% + 2px)`, width: `calc(${100 / cols}% - 4px)` }} onClick=${() => open({ type: 'apptView', id: a.id })}>
           <strong class="dg-name">${apptName(data, a)}</strong>
           <span class="dg-time">${a.time}–${toT(e)}${short || narrow ? '' : ' · ' + tag}</span>
           ${narrow && !short ? html`<span class="dg-time">${tag}</span>` : null}
@@ -739,7 +762,7 @@ function DayGrid({ ctx, list }) {
       ${day === T && nowMin >= from && nowMin <= to ? html`<div class="dg-now" style=${{ top: y(nowMin) + 'px' }} />` : null}
     </div>
   </div>
-  <p class="muted small center-t">Toque num espaço livre para marcar naquele horário.</p>`;
+  <p class="muted small center-t">Toque num espaço livre para marcar naquele horário (ou use o botão Novo).</p>`;
 }
 
 // Toque num bloco da linha do tempo: o card completo com as ações
@@ -963,6 +986,7 @@ function PaySheet(ctx) {
       const x = n.appts.find((y) => y.id === a.id);
       if (x.leadId && !x.clientId) { leadToClient(n, x.leadId); became = true; }
       else if (x.leadId) { const l = n.leads.find((y) => y.id === x.leadId); if (l && l.stage < 2) { leadToClient(n, x.leadId); became = true; } }
+      if (!x.orig) x.orig = { services: (x.services || []).slice(), price: x.price };
       x.paid = true; x.paidAt = new Date().toISOString();
       x.services = st.services.slice(); x.price = total; x.confirmed = true;
       x.items = splitItems(st.services, svcBy, total);
@@ -1131,9 +1155,12 @@ function LeadForm({ data, s, close, update, toast, open }) {
   const pk = phoneKey(f.phone);
   const dupC = pk.length === 8 ? data.clients.find((c) => phoneKey(c.phone) === pk && c.id !== (l && l.clientId)) : null;
   const dupL = !dupC && pk.length === 8 ? data.leads.find((x) => phoneKey(x.phone) === pk && (!l || x.id !== l.id)) : null;
+  const [err, setErr] = useState('');
   const save = (e) => {
     e.preventDefault();
-    const v = { ...f, name: f.name.trim() || 'Novo contato', note: f.note.trim(), handle: f.handle.trim() ? '@' + f.handle.trim().replace(/^@/, '') : '' };
+    if (!f.name.trim() && !f.phone.trim() && !f.handle.trim()) return setErr('Digite pelo menos o nome, o WhatsApp ou o Instagram.');
+    if (!bdayOk(f.bday)) return setErr('Esse aniversário não existe. Use dia/mês, por exemplo 05/09.');
+    const v = { ...f, name: f.name.trim() || (f.phone.trim() ? 'Contato ' + f.phone.trim() : 'Contato ' + f.handle.trim()), note: f.note.trim(), handle: f.handle.trim() ? '@' + f.handle.trim().replace(/^@/, '') : '' };
     update((n) => {
       if (l) { const i = n.leads.findIndex((x) => x.id === l.id); n.leads[i] = { ...n.leads[i], ...v }; }
       else n.leads.unshift({ ...v, id: uid(), stage: 0, createdAt: today(), ret: today() });
@@ -1153,10 +1180,11 @@ function LeadForm({ data, s, close, update, toast, open }) {
       ${dupL ? html`<div class="card tint dup-warn"><span class="small">Esse WhatsApp já está nos leads como <strong>${dupL.name}</strong>.</span></div>` : null}
       <div class="section"><h3>Interesse</h3><div class="pills">${data.services.map((x) => html`<${Pill} on=${f.interest === x.name} onClick=${() => set({ interest: f.interest === x.name ? '' : x.name })}>${x.name}</${Pill}>`)}</div></div>
       <div class="grid2">
-        <${Field} label="Aniversário" hint="Opcional, dia/mês"><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
+        <${Field} label="Aniversário" hint=${f.bday && f.bday.length === 5 && !bdayOk(f.bday) ? 'Data que não existe.' : 'Opcional, dia/mês'}><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
         ${l && l.stage === 0 ? html`<${Field} label="Retornar em"><input type="date" value=${f.ret || ''} onInput=${(e) => set({ ret: e.target.value })} /></${Field}>` : html`<span />`}
       </div>
       <${Field} label="Observação"><textarea rows="2" value=${f.note} onInput=${(e) => set({ note: e.target.value })} placeholder="Ex.: perguntou preço do alongamento" /></${Field}>
+      ${err ? html`<p class="error" role="alert">${err}</p>` : null}
       <button class="btn primary">Salvar</button>
       ${l ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir lead</button>` : html`<div class="card tint"><strong>Excluir ${l.name} dos leads?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.leads = n.leads.filter((x) => x.id !== l.id); }); toast('Lead excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
@@ -1250,6 +1278,7 @@ function ClientSheet({ data, profiles, s, open, close }) {
         <dt>Próxima volta prevista</dt><dd>${c.due ? ddmm(c.due) : '—'}</dd>
         <dt>Forma de pagamento</dt><dd>${c.method || '—'}</dd>
         <dt>Visitas</dt><dd>${c.visits}</dd>
+        ${(() => { const cs = (data.cancels || []).filter((x) => x.clientId === c.id); const d = cs.filter((x) => x.reason === 'desmarcou').length, f = cs.filter((x) => x.reason === 'faltou').length; return cs.length ? html`<dt>Desmarcou / faltou</dt><dd>${d} desmarcou · ${f} faltou</dd>` : null; })()}
         <dt>Total gasto</dt><dd>${money(c.spent)}</dd>
       </dl>
     </div>
@@ -1272,6 +1301,7 @@ function ClientForm({ data, s, close, update, toast, open }) {
   const c = s.id ? data.clients.find((x) => x.id === s.id) : null;
   const [f, setF] = useState(() => c ? { refs: 0, ...c } : { name: '', phone: '', handle: '', origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, lastVisit: '' });
   const [ask, setAsk] = useState(false);
+  const [err, setErr] = useState('');
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const hasAppts = c && data.appts.some((a) => a.clientId === c.id);
   const pk = phoneKey(f.phone);
@@ -1279,6 +1309,7 @@ function ClientForm({ data, s, close, update, toast, open }) {
   const save = (e) => {
     e.preventDefault();
     if (!f.name.trim()) return;
+    if (!bdayOk(f.bday)) { setErr('Esse aniversário não existe. Use dia/mês, por exemplo 05/09.'); return; }
     const v = { ...f, name: f.name.trim(), refs: Number(f.refs) || 0, handle: f.handle.trim() ? '@' + f.handle.trim().replace(/^@/, '') : '' };
     let id = c && c.id;
     update((n) => {
@@ -1293,7 +1324,7 @@ function ClientForm({ data, s, close, update, toast, open }) {
       <${Field} label="Nome"><input required value=${f.name} onInput=${(e) => set({ name: e.target.value })} autocapitalize="words" /></${Field}>
       <div class="grid2">
         <${Field} label="WhatsApp" hint=${phoneHint(f.phone, homeDDD(data))}><input type="tel" inputmode="tel" placeholder="(11) 90000-0000" value=${f.phone} onInput=${(e) => set({ phone: maskPhone(e.target.value) })} /></${Field}>
-        <${Field} label="Aniversário"><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
+        <${Field} label="Aniversário" hint=${f.bday && f.bday.length === 5 && !bdayOk(f.bday) ? 'Data que não existe.' : ''}><input inputmode="numeric" placeholder="dd/mm" value=${f.bday} onInput=${(e) => set({ bday: maskBday(e.target.value) })} /></${Field}>
       </div>
       ${dupC ? html`<div class="card tint row between gap dup-warn"><span class="small">Esse WhatsApp já é da cliente <strong>${dupC.name}</strong>.</span><button type="button" class="btn small ghost" onClick=${() => open({ type: 'client', id: dupC.id })}>Ver ficha</button></div>` : null}
       <div class="section"><h3>Como conheceu</h3><div class="pills">${ORIGINS.map((o) => html`<${Pill} on=${f.origin === o} onClick=${() => set({ origin: o })}>${o}</${Pill}>`)}</div></div>
@@ -1301,9 +1332,10 @@ function ClientForm({ data, s, close, update, toast, open }) {
       <${Field} label="Observações" hint="Alergias e cuidados ficam aqui."><textarea rows="2" value=${f.notes} onInput=${(e) => set({ notes: e.target.value })} /></${Field}>
       <div class="grid2">
         <${Field} label="Instagram"><input autocapitalize="none" placeholder="@usuario" value=${f.handle} onInput=${(e) => set({ handle: e.target.value })} /></${Field}>
-        <${Field} label="Quantas clientes indicou"><input type="number" inputmode="numeric" min="0" value=${f.refs} onInput=${(e) => set({ refs: e.target.value })} /></${Field}>
+        <${Field} label="Quantas clientes indicou"><input inputmode="numeric" pattern="[0-9]*" maxlength="3" value=${f.refs} onInput=${(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 3); e.target.value = d; set({ refs: d }); }} /></${Field}>
       </div>
       <${Field} label="Última vez que veio (antes do app)" hint="Opcional. Ajuda o app a saber quando chamar de novo."><input type="date" max=${today()} value=${f.lastVisit || ''} onInput=${(e) => set({ lastVisit: e.target.value })} /></${Field}>
+      ${err ? html`<p class="error" role="alert">${err}</p>` : null}
       <button class="btn primary">Salvar</button>
       ${c ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir cliente</button>` : html`<div class="card tint"><strong>Excluir ${c.name}?</strong>${hasAppts ? html`<span class="small">Os atendimentos dela continuam no caixa e na agenda.</span>` : null}<div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.clients = n.clients.filter((x) => x.id !== c.id); n.appts.forEach((a) => { if (a.clientId === c.id) { a.name = c.name; a.clientId = null; } }); }); toast('Cliente excluída.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
@@ -1357,7 +1389,7 @@ function Caixa(ctx) {
         <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
         <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
           <span class="muted small">A receber esta semana</span>
-          <span class="row between"><strong>${money(toReceive)}</strong><span class="muted tiny">${weekOpen.length} cliente${weekOpen.length === 1 ? '' : 's'} ${showWeek ? '▴' : '▾'}</span></span>
+          <span class="row between"><strong>${money(toReceive)}</strong><span class="muted tiny">${weekOpen.length} horário${weekOpen.length === 1 ? '' : 's'} ${showWeek ? '▴' : '▾'}</span></span>
         </button>
       </div>
       ${late.length ? html`<button class="card line plain late-line" onClick=${() => { setShowWeek(true); setPer('late'); }}>
@@ -1373,7 +1405,7 @@ function Caixa(ctx) {
         </div>` : null}
         <div class="card tint"><span class="small">${per === 'late' ? 'Antes desta semana (desde ' + dm(r0) + ')' : 'De ' + WDS[pd(r0).getDay()].toLowerCase() + ' ' + dm(r0) + ' a ' + WDS[pd(r1).getDay()].toLowerCase() + ' ' + dm(r1)}</span><strong class="big">${money(perTotal)}</strong><span class="muted tiny">${perList.length} horário${perList.length === 1 ? '' : 's'} marcado${perList.length === 1 ? '' : 's'} ainda não pago${perList.length === 1 ? '' : 's'}</span></div>
         ${perList.length === 0 ? html`<p class="muted small">Nenhum horário a receber neste período.</p>` : null}
-        ${perList.map((a) => { const past = a.day < T || (a.day === T && a.time < nowT); return html`<button class="line plain" key=${a.id} onClick=${() => open({ type: 'apptView', id: a.id })}>
+        ${perList.map((a) => { const past = a.day < T || (a.day === T && toMin(a.time) + (a.dur || 30) <= toMin(nowT)); return html`<button class="line plain" key=${a.id} onClick=${() => open({ type: 'apptView', id: a.id })}>
           <span class="col left nowrap" style="flex:0 0 62px"><span class="small">${WDS[pd(a.day).getDay()]} ${dm(a.day)}</span><span class="muted tiny">${a.time}</span></span>
           <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')}${past ? html` · <span class="amber">já passou, marcar pago</span>` : ''}</span></span>
           <strong class="small nowrap">${money(due(a))}</strong>
@@ -1446,7 +1478,12 @@ function Analise({ data, month }) {
   const b = cmpK === 'avg'
     ? (() => { const L = avgKs.map((k) => monthStats(data, prevMonth(month, k), cut)); const f = (key) => L.reduce((t, x) => t + x[key], 0) / L.length; const n = f('n'), total = f('total'); return { n, total, avg: n ? total / n : 0, spent: f('spent'), profit: f('profit') }; })()
     : monthStats(data, prevMonth(month, +cmpK), cut);
-  const proj = cur && cut ? Math.round((a.total / cut) * dim / 50) * 50 : a.total;
+  // previsão do mês: o que já está marcado e ainda não foi pago entra sempre; o ritmo só a partir do dia 7
+  // (nos primeiros dias, um atendimento caro vira uma previsão absurda)
+  const booked = cur ? data.appts.filter((x) => !x.paid && x.day.slice(0, 7) === month && x.day >= T).reduce((t, x) => t + due(x), 0) : 0;
+  const byPace = cur && cut >= 7 ? Math.round((a.total / cut) * dim / 50) * 50 : 0;
+  const proj = cur ? Math.max(byPace, a.total + booked) : a.total;
+  const projTxt = !cur || !a.n ? '' : cut >= 7 ? 'se continuar assim, fecha o mês em ' : booked ? 'com o que já está marcado, chega a ' : '';
   // destaques
   const itemsOf = (x) => { const sum = x.items.reduce((t, i) => t + (i.price || 0), 0); const f = sum ? (x.price || 0) / sum : 0; return x.items.map((i) => [i.service, sum ? (i.price || 0) * f : (x.price || 0) / x.items.length]); };
   const svc = groupSum(a.rows.flatMap((x) => (x.items && x.items.length ? itemsOf(x) : [[(x.services || []).join(' + '), x.price]])));
@@ -1477,7 +1514,7 @@ function Analise({ data, month }) {
     <section class="card dark an-hero"><div class="col">
       <span class="small" style="color:var(--on-hero-muted)">Recebido ${cur ? 'até hoje' : 'em ' + MONTHS[mm - 1]}</span>
       <strong class="big">${money(a.total)}</strong>
-      <span class="hero-sub">${a.n} atendimento${a.n === 1 ? '' : 's'} · ${cur && a.n ? html`se continuar assim, fecha o mês em <b>${money(proj)}</b>` : html`lucro <b>${money(a.profit)}</b>`}</span>
+      <span class="hero-sub">${a.n} atendimento${a.n === 1 ? '' : 's'} · ${projTxt ? html`${projTxt}<b>${money(proj)}</b>` : html`lucro <b>${money(a.profit)}</b>`}</span>
     </div></section>
 
     ${!a.n ? null : hasHist ? html`<section class="card">
@@ -1510,7 +1547,7 @@ function Analise({ data, month }) {
             ${lab ? html`<text x=${x + bw / 2} y=${H - (last && cur ? ph : h) - 6} text-anchor="middle" class=${'svg-val' + (last ? '' : ' soft')}>${kfmt(lab)}</text>` : null}
             <text x=${x + bw / 2} y=${H + 18} text-anchor="middle" class=${'svg-lab' + (last ? ' on' : '')}>${MONTHS[+ms[i].slice(5) - 1].slice(0, 3)}</text></g>`; })}
       </svg>
-      <div class="row legend-mini muted small">${cur ? html`<i class="sw" style="background:#B23A64" />até hoje<i class="sw dash" />se continuar no ritmo` : null}<span class="grow right-t">em R$ mil</span></div>
+      <div class="row legend-mini muted small">${cur ? html`<i class="sw" style="background:#B23A64" />até hoje<i class="sw dash" />${cut >= 7 ? 'previsão do mês' : 'com o já marcado'}` : null}<span class="grow right-t">em R$ mil</span></div>
     </section>` : null}
 
     ${cli.length ? html`<section class="card">
@@ -1527,7 +1564,7 @@ function GastoForm({ data, s, close, update, toast }) {
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const save = (e) => {
     e.preventDefault();
-    if (!num(f.amount)) return;
+    if (!(num(f.amount) > 0)) return;
     const v = { ...f, amount: num(f.amount), desc: f.desc.trim(), store: f.store.trim() };
     update((n) => {
       if (g) { const i = n.purchases.findIndex((x) => x.id === g.id); n.purchases[i] = { ...n.purchases[i], ...v }; }
@@ -1546,7 +1583,8 @@ function GastoForm({ data, s, close, update, toast }) {
       <div class="section"><h3>Tipo</h3><div class="pills">${GASTO_CATS.map((c) => html`<${Pill} on=${f.cat === c} onClick=${() => set({ cat: c })}>${c}</${Pill}>`)}</div></div>
       <${Field} label="Loja" hint="Opcional"><input value=${f.store} onInput=${(e) => set({ store: e.target.value })} /></${Field}>
       <div class="section"><h3>Pagou com</h3><div class="pills">${METHODS.map((m) => html`<${Pill} on=${f.method === m} onClick=${() => set({ method: m })}>${m}</${Pill}>`)}</div></div>
-      <button class="btn primary" disabled=${!num(f.amount)}>Salvar</button>
+      ${num(f.amount) < 0 ? html`<p class="error">O valor do gasto não pode ser negativo.</p>` : null}
+      <button class="btn primary" disabled=${!(num(f.amount) > 0)}>Salvar</button>
       ${g ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir gasto</button>` : html`<div class="card tint"><strong>Excluir este gasto?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.purchases = n.purchases.filter((x) => x.id !== g.id); }); toast('Gasto excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
   </${Sheet}>`;
