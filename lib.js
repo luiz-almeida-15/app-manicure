@@ -114,6 +114,11 @@ export function payDay(settings, a) {
   return a.day;
 }
 
+// Sinal que ela pagou e a manicure ficou ao cancelar (desmarcou/faltou): entra no Recebido.
+// Conta no dia do horário (padrão) ou no dia em que o sinal foi pago (Minha conta > Dia do pagamento)
+export const keptDay = (settings, c) => ((settings || {}).paidBy === 'pay' && (c.deposit || {}).at ? iso(new Date(c.deposit.at)) : c.day);
+export const keptIn = (data, month) => (data.cancels || []).filter((c) => c.kept > 0 && keptDay(data.settings, c).slice(0, 7) === month);
+
 export function apptName(data, a) {
   if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.name; }
   if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.name; }
@@ -122,7 +127,7 @@ export function apptName(data, a) {
 export function apptPhone(data, a) {
   if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.phone || ''; }
   if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.phone || ''; }
-  return '';
+  return a.phone || '';
 }
 
 // Atendimentos não pagos de antes de um dia (ex.: semanas anteriores), do mais antigo para o mais novo

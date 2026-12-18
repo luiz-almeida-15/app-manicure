@@ -4,7 +4,7 @@ import {
   WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, presenceText, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, bdayOk, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
-  clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf,
+  clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
@@ -299,6 +299,7 @@ function Root() {
 function Main({ user, data, setData, onSignOut, onDeleted }) {
   const [screen, setScreen] = useState('inicio');
   const [hint, setHint] = useState(null); // pedido de um atalho para a tela aberta (ex.: abrir "A receber" no Caixa)
+  const [hintN, setHintN] = useState(0); // muda a cada atalho: o mesmo atalho de novo reabre a parte certa
   const [sheet, setSheet] = useState(null);
   const [toastText, setToast] = useState(null);
   const [sync, setSync] = useState(() => (S.sessionLost() ? 'expired' : 'saved'));
@@ -325,7 +326,7 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
   const close = () => setSheet(null);
-  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); };
+  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); if (h) setHintN((x) => x + 1); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
   const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint };
@@ -354,6 +355,17 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
     (n.cancels || []).forEach((x) => { if (x.leadId === l.id) x.clientId = c.id; });
     return c;
   };
+  // Horário de um lead que foi excluído: ao pagar, ela vira cliente com o nome e o WhatsApp guardados no horário
+  // (junta com uma cliente que já tenha o mesmo WhatsApp)
+  ctx.orphanToClient = (n, x) => {
+    const pk = phoneKey(x.phone);
+    let c = pk.length === 8 ? n.clients.find((y) => phoneKey(y.phone) === pk) : null;
+    if (!c) { c = { id: uid(), name: x.name || 'Sem nome', phone: x.phone || '', handle: '', origin: 'WhatsApp', bday: '', interest: '', pref: '', notes: '', refs: 0, createdAt: today() }; n.clients.push(c); }
+    const lid = x.leadId;
+    n.appts.forEach((a) => { if (a.leadId === lid && !a.clientId) a.clientId = c.id; });
+    (n.cancels || []).forEach((y) => { if (y.leadId === lid && !y.clientId) y.clientId = c.id; });
+    return c;
+  };
 
   const titles = { inicio: data.profile.name ? 'Olá, ' + first(data.profile.name) + '!' : 'Olá! Seu dia', agenda: 'Agenda', leads: 'Leads', clientes: 'Clientes', fin: 'Caixa', servicos: 'Serviços e preços' };
   if (data.settings.onboarded === false) return html`<${Onboarding} data=${data} update=${update} user=${user} />`;
@@ -374,7 +386,7 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
       ${screen === 'agenda' ? html`<${Agenda} ...${ctx} />` : null}
       ${screen === 'leads' ? html`<${Leads} ...${ctx} />` : null}
       ${screen === 'clientes' ? html`<${Clientes} ...${ctx} />` : null}
-      ${screen === 'fin' ? html`<${Caixa} key=${hint || 'fin'} ...${ctx} />` : null}
+      ${screen === 'fin' ? html`<${Caixa} key=${hint ? hint + hintN : 'fin'} ...${ctx} />` : null}
       ${screen === 'servicos' ? html`<${Servicos} ...${ctx} />` : null}
     </main>
     <nav class="tabs" aria-label="Menu">
@@ -414,7 +426,8 @@ function Inicio(ctx) {
   const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30)));
   // dinheiro do mês
   const month = T.slice(0, 7);
-  const received = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0);
+  const received = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0)
+    + keptIn(data, month).reduce((t, c) => t + c.kept, 0);
   const spent = data.purchases.filter((p) => p.date.slice(0, 7) === month).reduce((t, p) => t + num(p.amount), 0);
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
   const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1);
@@ -433,7 +446,7 @@ function Inicio(ctx) {
         <h2>Hoje</h2><span class="muted small">${todays.length ? todays.length + ' atendimento' + (todays.length === 1 ? '' : 's') + ' · ' + money(dayTotal) : 'nenhum horário'} ›</span>
       </button>
       ${next ? html`<${ApptRow} a=${next} ctx=${ctx} compact />` : html`<p class="muted small">${!todays.length ? 'Nenhum horário hoje.' : todays.every((a) => a.paid) ? 'Todos os atendimentos de hoje já foram pagos.' : 'Os horários de hoje já passaram. Toque em quem ainda não pagou para marcar.'}</p>`}
-      ${rest.length ? html`<div class="day-list">${rest.map((a) => html`<button class="day-line" onClick=${() => open({ type: 'appt', id: a.id })}>
+      ${rest.length ? html`<div class="day-list">${rest.map((a) => html`<button class="day-line" onClick=${() => open({ type: 'apptView', id: a.id })}>
         <strong class="day-time">${a.time}</strong>
         <span class="grow col left"><span class="ell">${apptName(data, a)}</span><span class="muted tiny ell">${(a.services || []).join(' + ')}${clashOf(data, a) ? html` · <span class="amber">bate com ${first(apptName(data, clashOf(data, a)))}</span>` : ''}</span></span>
         ${a.paid ? html`<span class="badge" style=${{ background: '#E3F4EA', color: '#0F6B3A' }}>Pago</span>` : toMin(a.time) + (a.dur || 30) <= nowMin ? html`<span class="badge" style=${{ background: '#FDF0DC', color: '#8A5300' }}>A receber</span>` : html`<span class="muted small">${money(a.price)}</span>`}
@@ -611,6 +624,7 @@ function ApptRow({ a, ctx, compact }) {
 
 function ApptMenu({ data, s, open, close, update, toast }) {
   const [ask, setAsk] = useState(false);
+  const [keepDep, setKeepDep] = useState(true); // sinal já pago: ficou com ele (entra no Recebido) ou devolveu
   const a = data.appts.find((x) => x.id === s.id);
   if (!a) return null;
   const name = apptName(data, a);
@@ -628,12 +642,17 @@ function ApptMenu({ data, s, open, close, update, toast }) {
     let back = false;
     update((n) => {
       n.appts = n.appts.filter((y) => y.id !== a.id);
-      if (reason) { n.cancels = n.cancels || []; n.cancels.push({ id: uid(), apptId: a.id, clientId: a.clientId || null, leadId: a.leadId || null, name, day: a.day, time: a.time, services: a.services || [], price: a.price || 0, reason, at: new Date().toISOString() }); }
+      if (reason) {
+        n.cancels = n.cancels || [];
+        const dep = !a.paid && a.deposit ? { deposit: a.deposit, kept: keepDep ? (a.deposit.amount || 0) : 0 } : {};
+        n.cancels.push({ id: uid(), apptId: a.id, clientId: a.clientId || null, leadId: a.leadId || null, name, day: a.day, time: a.time, services: a.services || [], price: a.price || 0, reason, at: new Date().toISOString(), ...dep });
+      }
       // lead que só tinha este horário volta para Interessada (e aparece para retornar hoje)
       const l = a.leadId && n.leads.find((y) => y.id === a.leadId);
       if (l && l.stage === 1 && !n.appts.some((y) => y.leadId === l.id)) { l.stage = 0; l.ret = today(); back = true; }
     });
-    toast((a.paid ? 'Atendimento apagado.' : reason === 'faltou' ? 'Anotado: ' + first(name) + ' faltou.' : 'Horário cancelado.') + (back ? ' ' + first(name) + ' voltou para Interessadas.' : ''));
+    const depTxt = !a.paid && a.deposit && reason ? (keepDep ? ' Sinal de ' + money(a.deposit.amount) + ' entrou no Recebido.' : ' Sinal anotado como devolvido.') : '';
+    toast((a.paid ? 'Atendimento apagado.' : reason === 'faltou' ? 'Anotado: ' + first(name) + ' faltou.' : 'Horário cancelado.') + depTxt + (back ? ' ' + first(name) + ' voltou para Interessadas.' : ''));
     close();
   };
   return html`<${Sheet} title=${name + ' · ' + a.time} onClose=${close}>
@@ -645,7 +664,7 @@ function ApptMenu({ data, s, open, close, update, toast }) {
       ${a.clientId ? html`<button class="btn ghost" onClick=${() => open({ type: 'client', id: a.clientId })}>Ver ficha da cliente</button>` : null}
       ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>${a.paid ? (a.past ? 'Apagar este lançamento' : 'Apagar atendimento') : 'Cancelar horário'}</button>`
         : a.paid ? html`<div class="card tint"><strong>Apagar este atendimento?</strong><span class="small">Ele sai do caixa, da ficha e da agenda. Não dá para desfazer.</span><div class="row gap"><button class="btn small danger" onClick=${() => cancel('')}>Sim, apagar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`
-        : html`<div class="card tint"><strong>Cancelar este horário?</strong><span class="small">Fica anotado na ficha dela se desmarcou ou faltou.</span>${a.deposit ? html`<span class="small">Ela já pagou ${money(a.deposit.amount)} de sinal. Se for ficar com ele, lance como serviço avulso; se for devolver, combine com ela.</span>` : null}<div class="row gap wrap"><button class="btn small danger" onClick=${() => cancel('desmarcou')}>Ela desmarcou</button><button class="btn small danger" onClick=${() => cancel('faltou')}>Ela faltou</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
+        : html`<div class="card tint"><strong>Cancelar este horário?</strong><span class="small">Fica anotado na ficha dela se desmarcou ou faltou.</span>${a.deposit ? html`<div class="col gap6"><span class="small">Ela já pagou <strong>${money(a.deposit.amount)}</strong> de sinal. Ficou com você ou devolveu?</span><div class="pills"><${Pill} small on=${keepDep} onClick=${() => setKeepDep(true)}>Fiquei com o sinal</${Pill}><${Pill} small on=${!keepDep} onClick=${() => setKeepDep(false)}>Devolvi para ela</${Pill}></div><span class="muted tiny">${keepDep ? 'O sinal entra no Recebido do mês.' : 'Fica só anotado; não entra no caixa.'}</span></div>` : null}<div class="row gap wrap"><button class="btn small danger" onClick=${() => cancel('desmarcou')}>Ela desmarcou</button><button class="btn small danger" onClick=${() => cancel('faltou')}>Ela faltou</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
     </div>
   </${Sheet}>`;
 }
@@ -962,7 +981,7 @@ function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
 
 // ---------- Marcar pago ----------
 function PaySheet(ctx) {
-  const { data, s, close, update, toast, leadToClient } = ctx;
+  const { data, s, close, update, toast, leadToClient, orphanToClient } = ctx;
   const a = data.appts.find((x) => x.id === s.id);
   const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
   const prev = useMemo(() => lastMethod(data, a && a.clientId), []);
@@ -984,7 +1003,7 @@ function PaySheet(ctx) {
     let became = false;
     update((n) => {
       const x = n.appts.find((y) => y.id === a.id);
-      if (x.leadId && !x.clientId) { leadToClient(n, x.leadId); became = true; }
+      if (x.leadId && !x.clientId) { const c = n.leads.some((l) => l.id === x.leadId) ? leadToClient(n, x.leadId) : orphanToClient(n, x); became = !!c; }
       else if (x.leadId) { const l = n.leads.find((y) => y.id === x.leadId); if (l && l.stage < 2) { leadToClient(n, x.leadId); became = true; } }
       if (!x.orig) x.orig = { services: (x.services || []).slice(), price: x.price };
       x.paid = true; x.paidAt = new Date().toISOString();
@@ -1151,6 +1170,8 @@ function LeadForm({ data, s, close, update, toast, open }) {
   const [f, setF] = useState(() => l ? { ...l } : { name: '', phone: '', handle: '', origin: 'WhatsApp', interest: '', bday: '', note: '', stage: 0 });
   const [ask, setAsk] = useState(false);
   const set = (p) => setF((x) => ({ ...x, ...p }));
+  // horários que ela ainda tem marcados (não pagos): continuam na agenda depois de excluir o lead
+  const openAppts = l ? data.appts.filter((a) => a.leadId === l.id && !a.paid && !a.clientId) : [];
   // mesmo WhatsApp de uma cliente ou de outro lead: avisa para não criar ficha repetida
   const pk = phoneKey(f.phone);
   const dupC = pk.length === 8 ? data.clients.find((c) => phoneKey(c.phone) === pk && c.id !== (l && l.clientId)) : null;
@@ -1186,7 +1207,7 @@ function LeadForm({ data, s, close, update, toast, open }) {
       <${Field} label="Observação"><textarea rows="2" value=${f.note} onInput=${(e) => set({ note: e.target.value })} placeholder="Ex.: perguntou preço do alongamento" /></${Field}>
       ${err ? html`<p class="error" role="alert">${err}</p>` : null}
       <button class="btn primary">Salvar</button>
-      ${l ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir lead</button>` : html`<div class="card tint"><strong>Excluir ${l.name} dos leads?</strong><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.leads = n.leads.filter((x) => x.id !== l.id); }); toast('Lead excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
+      ${l ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir lead</button>` : html`<div class="card tint"><strong>Excluir ${l.name} dos leads?</strong>${openAppts.length ? html`<span class="small">Ela tem horário marcado (${openAppts.map((a) => dayLabel(a.day) + ' às ' + a.time).join(', ')}). O horário continua na agenda; se quiser tirar, cancele por lá. Quando ela pagar, vira cliente.</span>` : null}<div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.appts.forEach((a) => { if (a.leadId === l.id && !a.clientId) { a.name = l.name; if (l.phone) a.phone = l.phone; } }); n.leads = n.leads.filter((x) => x.id !== l.id); }); toast('Lead excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
   </${Sheet}>`;
 }
@@ -1354,7 +1375,11 @@ function Caixa(ctx) {
   const byPay = data.settings.paidBy === 'pay';
   const when = (a) => (byPay && a.paidAt ? a.paidAt : a.day + 'T' + a.time);
   const paid = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).sort((a, b) => (when(a) < when(b) ? 1 : -1));
-  const total = paid.reduce((t, a) => t + (a.price || 0), 0);
+  const apptTotal = paid.reduce((t, a) => t + (a.price || 0), 0);
+  // sinais que ela ficou ao cancelar também são dinheiro recebido
+  const kept = keptIn(data, month).sort((a, b) => (keptDay(data.settings, a) < keptDay(data.settings, b) ? 1 : -1));
+  const keptTotal = kept.reduce((t, c) => t + c.kept, 0);
+  const total = apptTotal + keptTotal;
   const gastos = data.purchases.filter((p) => p.date.slice(0, 7) === month).sort((a, b) => (a.date < b.date ? 1 : -1));
   const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
   const T = today();
@@ -1384,9 +1409,9 @@ function Caixa(ctx) {
     <div class="seg" role="tablist">${[['resumo', 'Recebido'], ['analise', 'Análise'], ['gastos', 'Gastos']].map(([id, label]) => html`<button role="tab" aria-selected=${tab === id ? 'true' : 'false'} class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)}>${label}</button>`)}</div>
 
     ${tab === 'resumo' ? html`
-      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:var(--on-hero-muted)">${paid.length} atendimento${paid.length === 1 ? '' : 's'} · lucro ${money(total - gTotal)}</span></div></section>
+      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:var(--on-hero-muted)">${paid.length} atendimento${paid.length === 1 ? '' : 's'}${keptTotal ? ' + ' + money(keptTotal) + ' de sinal' : ''} · lucro ${money(total - gTotal)}</span></div></section>
       <div class="grid2">
-        <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? total / paid.length : 0)}</strong></div>
+        <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? apptTotal / paid.length : 0)}</strong></div>
         <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
           <span class="muted small">A receber esta semana</span>
           <span class="row between"><strong>${money(toReceive)}</strong><span class="muted tiny">${weekOpen.length} horário${weekOpen.length === 1 ? '' : 's'} ${showWeek ? '▴' : '▾'}</span></span>
@@ -1413,12 +1438,17 @@ function Caixa(ctx) {
       </section>` : null}
       <section class="card">
         <h2>Pagamentos</h2>
-        ${paid.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
+        ${paid.length === 0 && !kept.length ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
         ${paid.map((a) => html`<button class="line plain" onClick=${() => open({ type: 'appt', id: a.id })}>
           <span class="muted small w48">${ddmm(payDay(data.settings, a))}</span>
           <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')} · ${(a.pays || []).map((p) => p.method).join(' + ')}</span></span>
           <strong class="small">${money(a.price)}</strong>
         </button>`)}
+        ${kept.map((c) => html`<div class="line" key=${c.id}>
+          <span class="muted small w48">${ddmm(keptDay(data.settings, c))}</span>
+          <span class="grow col left"><strong class="small">${c.name}</strong><span class="muted tiny">Sinal que ficou · ${c.reason === 'faltou' ? 'faltou' : 'desmarcou'} o horário de ${dm(c.day)} · ${(c.deposit || {}).method || 'Pix'}</span></span>
+          <strong class="small">${money(c.kept)}</strong>
+        </div>`)}
       </section>` : null}
 
     ${tab === 'analise' ? html`<${Analise} data=${data} month=${month} />` : null}
@@ -1442,9 +1472,12 @@ const groupSum = (rows) => { const m = {}; rows.forEach(([k, v]) => { m[k] = m[k
 function monthStats(data, month, cut) {
   const inCut = (d) => d.slice(0, 7) === month && (!cut || +d.slice(8, 10) <= cut);
   const rows = data.appts.filter((a) => a.paid && inCut(payDay(data.settings, a)));
-  const total = rows.reduce((t, a) => t + (a.price || 0), 0);
+  const apptTotal = rows.reduce((t, a) => t + (a.price || 0), 0);
+  // sinal que ficou de horário cancelado entra no recebido, mas não conta como atendimento nem no ticket médio
+  const kept = (data.cancels || []).filter((c) => c.kept > 0 && inCut(keptDay(data.settings, c))).reduce((t, c) => t + c.kept, 0);
+  const total = apptTotal + kept;
   const spent = data.purchases.filter((p) => inCut(p.date)).reduce((t, p) => t + num(p.amount), 0);
-  return { rows, total, n: rows.length, avg: rows.length ? total / rows.length : 0, spent, profit: total - spent };
+  return { rows, total, n: rows.length, avg: rows.length ? apptTotal / rows.length : 0, spent, profit: total - spent };
 }
 const AN_ICONS = {
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
