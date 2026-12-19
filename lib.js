@@ -119,6 +119,28 @@ export function payDay(settings, a) {
 export const keptDay = (settings, c) => ((settings || {}).paidBy === 'pay' && (c.deposit || {}).at ? iso(new Date(c.deposit.at)) : c.day);
 export const keptIn = (data, month) => (data.cancels || []).filter((c) => c.kept > 0 && keptDay(data.settings, c).slice(0, 7) === month);
 
+// Todo dinheiro que entrou num período (inP = função que diz se um dia 'aaaa-mm-dd' está no período):
+// atendimentos pagos, sinais e sinais que ela ficou ao cancelar.
+// "Dia do atendimento": o atendimento entra inteiro no dia dele (sinal incluído).
+// "Dia do pagamento": o sinal entra no dia em que foi pago e o resto no dia em que ela acertou.
+export function moneyIn(data, inP) {
+  const byPay = (data.settings || {}).paidBy === 'pay';
+  const out = [];
+  data.appts.forEach((a) => {
+    const dep = byPay && a.deposit && a.deposit.at ? (a.deposit.amount || 0) : 0;
+    if (dep) {
+      const dd = iso(new Date(a.deposit.at));
+      const pd0 = a.paid ? payDay(data.settings, a) : null;
+      if (a.paid && inP(pd0) && inP(dd)) { out.push({ type: 'appt', a, amount: a.price || 0, day: pd0 }); return; }
+      if (inP(dd)) out.push({ type: 'dep', a, amount: dep, day: dd });
+      if (a.paid && inP(pd0)) out.push({ type: 'appt', a, amount: (a.price || 0) - dep, day: pd0, lessDep: dep });
+    } else if (a.paid && inP(payDay(data.settings, a))) out.push({ type: 'appt', a, amount: a.price || 0, day: payDay(data.settings, a) });
+  });
+  (data.cancels || []).forEach((c) => { if (c.kept > 0 && inP(keptDay(data.settings, c))) out.push({ type: 'kept', c, amount: c.kept, day: keptDay(data.settings, c) }); });
+  return out;
+}
+export const sumIn = (list) => list.reduce((t, x) => t + x.amount, 0);
+
 export function apptName(data, a) {
   if (a.clientId) { const c = data.clients.find((x) => x.id === a.clientId); if (c) return c.name; }
   if (a.leadId) { const l = data.leads.find((x) => x.id === a.leadId); if (l) return l.name; }
@@ -204,13 +226,15 @@ export function clientProfiles(data) {
       bdIn = Math.round((bd - now) / 86400000);
     }
     const due = every !== null && !none ? addD(dates[0], every) : null;
-    const overdue = every !== null && !none && days > every + 3 && days <= 30;
-    return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none };
+    // some quando passa de 30 dias, ou de uma vez e meia o ritmo dela (quem vem a cada 40 dias só some depois de 60)
+    const goneAfter = every ? Math.max(30, Math.round(every * 1.5)) : 30;
+    const overdue = every !== null && !none && days > every + 3 && days <= goneAfter;
+    return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none, goneAfter };
   });
   const top = list.filter((x) => x.spent > 0).sort((a, b) => b.spent - a.spent).slice(0, 2).map((x) => x.id);
   // VIP: entre as 2 que mais gastaram com pelo menos 3 atendimentos ou R$ 300 gastos, ou quem indicou 2 ou mais
   list.forEach((c) => {
-    c.badge = c.none ? 'Nova' : c.days > 30 ? 'Sumida' : (top.includes(c.id) && (c.visits >= 3 || c.spent >= 300)) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
+    c.badge = c.none ? 'Nova' : c.days > c.goneAfter ? 'Sumida' : (top.includes(c.id) && (c.visits >= 3 || c.spent >= 300)) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
   });
   return list;
 }

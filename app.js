@@ -4,7 +4,7 @@ import {
   WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, presenceText, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, bdayOk, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
-  clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn,
+  clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn, moneyIn, sumIn,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
@@ -299,7 +299,8 @@ function Root() {
 function Main({ user, data, setData, onSignOut, onDeleted }) {
   const [screen, setScreen] = useState('inicio');
   const [hint, setHint] = useState(null); // pedido de um atalho para a tela aberta (ex.: abrir "A receber" no Caixa)
-  const [hintN, setHintN] = useState(0); // muda a cada atalho: o mesmo atalho de novo reabre a parte certa
+  const [hintN, setHintN] = useState(0);
+  const [finMonth, setFinMonth] = useState(() => today().slice(0, 7)); // mês aberto no Caixa (o atalho A receber não volta para o mês atual) // muda a cada atalho: o mesmo atalho de novo reabre a parte certa
   const [sheet, setSheet] = useState(null);
   const [toastText, setToast] = useState(null);
   const [sync, setSync] = useState(() => (S.sessionLost() ? 'expired' : 'saved'));
@@ -326,10 +327,10 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
   const close = () => setSheet(null);
-  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); if (h) setHintN((x) => x + 1); };
+  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); if (h) setHintN((x) => x + 1); if (s === 'fin' && h !== 'receber' && h !== 'atrasados') setFinMonth(today().slice(0, 7)); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
-  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint };
+  const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint, finMonth, setFinMonth };
 
   // Converte lead em cliente (sem duplicar)
   ctx.leadToClient = (n, leadId) => {
@@ -401,7 +402,7 @@ function SheetRouter({ sheet, ctx }) {
   const M = {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
-    filters: FiltersSheet, appt: ApptMenu, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
+    filters: FiltersSheet, appt: ApptMenu, deposit: DepositSheet, cancelView: CancelSheet, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
     msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
   };
   const C = M[sheet.type];
@@ -426,8 +427,7 @@ function Inicio(ctx) {
   const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30)));
   // dinheiro do mês
   const month = T.slice(0, 7);
-  const received = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).reduce((t, a) => t + (a.price || 0), 0)
-    + keptIn(data, month).reduce((t, c) => t + c.kept, 0);
+  const received = sumIn(moneyIn(data, (d) => d.slice(0, 7) === month));
   const spent = data.purchases.filter((p) => p.date.slice(0, 7) === month).reduce((t, p) => t + num(p.amount), 0);
   const wk0 = addD(T, -pd(T).getDay()), wk1 = addD(wk0, 6);
   const weekOpen = data.appts.filter((a) => !a.paid && a.day >= wk0 && a.day <= wk1);
@@ -583,7 +583,7 @@ function ApptRow({ a, ctx, compact }) {
   const status = !a.paid && (late || a.day < today()) ? ['A receber', '#FDF0DC', '#8A5300'] : [st, bg, fg];
   // sinal: mostra se já recebeu; se ainda não, um toque marca como recebido (só antes do atendimento passar)
   const depV = num((data.settings.deposit || {}).value);
-  const markDep = (e) => { e.stopPropagation(); update((n) => { const x = n.appts.find((y) => y.id === a.id); if (x && !x.deposit) x.deposit = { amount: depV, method: 'Pix', at: new Date().toISOString() }; }); ctx.toast('Sinal de ' + money(depV) + ' de ' + first(name) + ' recebido. No Marcar pago, falta só o resto.'); };
+  const markDep = (e) => { e.stopPropagation(); open({ type: 'deposit', id: a.id }); };
   const sinal = a.paid ? null : a.deposit ? html`<span class="small green">Sinal de ${money(a.deposit.amount)} recebido</span>`
     : (data.settings.deposit || {}).on && depV > 0 && !(late || a.day < today()) ? html`<button type="button" class="sinal-btn small amber" onClick=${markDep}>Sinal de ${money(depV)} · marcar recebido</button>` : null;
   const clash = clashOf(data, a);
@@ -620,6 +620,41 @@ function ApptRow({ a, ctx, compact }) {
     </div>
     ${!a.paid ? actions : html`<div class="row gap"><button class="link small" onClick=${() => open({ type: 'appt', id: a.id })}>Mais opções</button></div>`}
   </article>`;
+}
+
+// Horário cancelado (desmarcou/faltou): ver e trocar se ficou com o sinal ou devolveu
+function CancelSheet({ data, s, close, update, toast, open }) {
+  const c = (data.cancels || []).find((x) => x.id === s.id);
+  if (!c) return null;
+  const dep = c.deposit && c.deposit.amount;
+  const setKept = (keep) => { update((n) => { const x = (n.cancels || []).find((y) => y.id === c.id); if (x) x.kept = keep ? dep : 0; }); toast(keep ? 'Sinal de ' + money(dep) + ' entrou no Recebido.' : 'Sinal anotado como devolvido. Saiu do Recebido.'); };
+  return html`<${Sheet} title=${c.name} onClose=${s.back ? () => open(s.back) : close}>
+    <p class="small"><strong>${c.reason === 'faltou' ? 'Faltou' : 'Desmarcou'}</strong> o horário de ${dayLabel(c.day)} às ${c.time}${(c.services || []).length ? ' (' + c.services.join(' + ') + ')' : ''}.</p>
+    ${dep ? html`<div class="section"><h3>Sinal de ${money(dep)} (${c.deposit.method || 'Pix'})</h3>
+      <div class="pills"><${Pill} on=${c.kept > 0} onClick=${() => setKept(true)}>Fiquei com o sinal</${Pill}><${Pill} on=${!(c.kept > 0)} onClick=${() => setKept(false)}>Devolvi para ela</${Pill}></div>
+      <span class="muted small">${c.kept > 0 ? 'Está contando no Recebido do mês.' : 'Não entra no caixa.'}</span></div>` : html`<p class="muted small">Ela não tinha pago sinal.</p>`}
+  </${Sheet}>`;
+}
+
+// Sinal recebido: valor (vem o do Minha conta) e forma de pagamento
+function DepositSheet({ data, s, close, update, toast }) {
+  const a = data.appts.find((x) => x.id === s.id);
+  const [v, setV] = useState(() => fmt2(num((data.settings.deposit || {}).value)));
+  const [method, setMethod] = useState(() => lastMethod(data, a && a.clientId) || 'Pix');
+  if (!a) return null;
+  const amount = num(v);
+  const bad = !(amount > 0) ? 'Digite o valor do sinal.' : amount > (a.price || 0) ? 'O sinal passa do valor do horário (' + money(a.price) + ').' : '';
+  const save = () => {
+    if (bad) return;
+    update((n) => { const x = n.appts.find((y) => y.id === a.id); if (x && !x.paid) x.deposit = { amount, method, at: new Date().toISOString() }; });
+    toast('Sinal de ' + money(amount) + ' de ' + first(apptName(data, a)) + ' recebido. No Marcar pago, falta só o resto.');
+    close();
+  };
+  return html`<${Sheet} title=${'Sinal · ' + apptName(data, a)} onClose=${close} footer=${html`${bad ? html`<span class="muted small center-t">${bad}</span>` : null}<button class="btn primary" disabled=${!!bad} onClick=${save}>${bad ? 'Marcar sinal recebido' : 'Marcar ' + money(amount) + ' recebido'}</button>`}>
+    <p class="muted small">${dayLabel(a.day)} às ${a.time} · ${(a.services || []).join(' + ')} · ${money(a.price)}</p>
+    <div class="row between section"><strong>Valor do sinal</strong><div class="money-in"><span>R$</span><input inputmode="decimal" aria-label="Valor do sinal" value=${v} onInput=${(e) => setV(e.target.value)} /></div></div>
+    <div class="section"><h3>Pagou com</h3><div class="pills">${METHODS.map((m) => html`<${Pill} on=${method === m} onClick=${() => setMethod(m)}>${m}</${Pill}>`)}</div></div>
+  </${Sheet}>`;
 }
 
 function ApptMenu({ data, s, open, close, update, toast }) {
@@ -759,7 +794,7 @@ function DayGrid({ ctx, list }) {
   const hours = [];
   for (let m = from; m <= to; m += 60) hours.push(m);
   return html`<div class="daygrid" ref=${ref} style=${{ height: y(to) + 'px' }}>
-    ${hours.map((m) => html`<div class="dg-hour" style=${{ top: y(m) + 'px' }}><span>${toT(m % 1440)}</span></div>`)}
+    ${hours.map((m) => html`<div class="dg-hour" style=${{ top: y(m) + 'px' }}><span>${m === 1440 ? '24:00' : toT(m)}</span></div>`)}
     ${(st > from || en < to) ? html`
       ${st > from ? html`<div class="dg-off" style=${{ top: 0, height: y(st) + 'px' }} />` : null}
       ${en < to ? html`<div class="dg-off" style=${{ top: y(en) + 'px', height: (y(to) - y(en)) + 'px' }} />` : null}` : null}
@@ -865,6 +900,14 @@ function NewApptSheet(ctx) {
   const who = isNew ? (st.newName.trim() ? { name: st.newName.trim(), phone: st.newPhone } : null) : people.find((p) => p.key === st.person);
   const missing = !who ? (isNew ? 'Digite o nome da cliente nova.' : 'Escolha para quem é o horário.') : !st.services.length ? 'Escolha pelo menos um serviço.' : !time ? (st.manual != null ? 'Digite o horário.' : 'Escolha um horário.') : (done && st.total != null && !st.total.trim()) ? 'Digite o valor total.' : (done && pm.rest < 0) ? 'Os valores passam do total.' : done && st.day === T && time > nowT ? 'Esse horário ainda não chegou. Desligue "Já atendi e ela pagou".' : '';
   const keepBack = { type: 'newAppt', keep: { ...st, time } };
+  // trocar serviço: o total volta a ser o da tabela e o horário escolhido não some
+  // (se com a duração nova ele não está mais livre, fica como digitado, com o aviso de que bate)
+  const pickSvc = (name) => {
+    const services = st.services.includes(name) ? st.services.filter((n) => n !== name) : st.services.concat([name]);
+    const len = services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].dur : 0), 0) || 30;
+    const keepT = st.manual == null && st.time && !freeTimes(data, st.day, len, null, pastDay || st.done === true).includes(st.time);
+    set({ services, total: null, ...(keepT ? { manual: st.time } : {}) });
+  };
 
   const save = () => {
     if (missing) return;
@@ -918,7 +961,7 @@ function NewApptSheet(ctx) {
     </div>
     <div class="section">
       <h3>Serviços</h3>
-      <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => set({ services: st.services.includes(x.name) ? st.services.filter((n) => n !== x.name) : st.services.concat([x.name]) })}>${x.name}</${Pill}>`)}</div>
+      <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => pickSvc(x.name)}>${x.name}</${Pill}>`)}</div>
       <span class="muted small">${st.services.length ? 'Duração ' + dur + ' min · ' + money(price) + ' (da sua tabela)' : 'A duração e o preço vêm da sua tabela.'}</span>
     </div>
     <div class="section">
@@ -988,7 +1031,11 @@ function PaySheet(ctx) {
   const [st, setSt] = useState(() => ({ services: (a.services || []).slice(), pays: [{ method: prev || 'Pix', value: '' }], total: null }));
   if (!a) return null;
   const set = (p) => setSt((x) => ({ ...x, ...p }));
-  const tableTotal = st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0) || a.price || 0;
+  // serviço do horário que saiu da tabela (excluído): continua aparecendo, com o preço que ficou no horário
+  const gone = (a.services || []).filter((n) => !svcBy[n]);
+  const goneEach = gone.length ? Math.max(0, (a.price || 0) - (a.services || []).reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0)) / gone.length : 0;
+  const priceOf = (n) => (svcBy[n] ? svcBy[n].price : gone.includes(n) ? goneEach : 0);
+  const tableTotal = st.services.reduce((t, n) => t + priceOf(n), 0) || a.price || 0;
   const pm = payMath(st.pays, st.total != null ? num(st.total) : tableTotal, (a.deposit && a.deposit.amount) || 0);
   const noTotal = st.total != null && !st.total.trim();
   const { total, rest } = pm;
@@ -1008,7 +1055,7 @@ function PaySheet(ctx) {
       if (!x.orig) x.orig = { services: (x.services || []).slice(), price: x.price };
       x.paid = true; x.paidAt = new Date().toISOString();
       x.services = st.services.slice(); x.price = total; x.confirmed = true;
-      x.items = splitItems(st.services, svcBy, total);
+      x.items = splitItems(st.services, { ...svcBy, ...Object.fromEntries(gone.map((g) => [g, { price: goneEach }])) }, total);
       x.pays = payList(st.pays, pm, x.deposit);
     });
     toast(became ? first(name) + ' fez o primeiro atendimento e virou cliente.' : 'Pagamento de ' + first(name) + ' registrado.');
@@ -1017,7 +1064,8 @@ function PaySheet(ctx) {
   return html`<${Sheet} title=${'Marcar pago · ' + name} onClose=${close} footer=${html`${noTotal ? html`<span class="muted small center-t">Digite o valor total.</span>` : null}<button class="btn primary" disabled=${rest < 0 || noTotal} onClick=${confirm}>${noTotal ? 'Confirmar' : 'Confirmar ' + money(total)}</button>`}>
     <div class="section">
       <h3>O que ela fez</h3>
-      <div class="pills">${data.services.map((x) => html`<${Pill} on=${st.services.includes(x.name)} onClick=${() => toggleSvc(x.name)}>${x.name}</${Pill}>`)}</div>
+      <div class="pills">${data.services.map((x) => x.name).concat(gone).map((nm) => html`<${Pill} on=${st.services.includes(nm)} onClick=${() => toggleSvc(nm)}>${nm}</${Pill}>`)}</div>
+      ${gone.length ? html`<span class="muted small">${gone.join(', ')} não ${gone.length > 1 ? 'estão' : 'está'} mais na sua tabela de serviços; o valor vem do que foi marcado no horário.</span>` : null}
     </div>
     <${PayBox} data=${data} st=${st} set=${set} tableTotal=${tableTotal} prev=${prev} pm=${pm} />
   </${Sheet}>`;
@@ -1315,6 +1363,9 @@ function ClientSheet({ data, profiles, s, open, close }) {
     <div class="section"><h3>Histórico</h3>
       ${c.history.length === 0 ? html`<p class="muted small">Nenhum atendimento pago ainda.</p>` : c.history.map((h) => html`<div class="line"><span class="muted small w48">${ddmm(h.date)}</span><span class="grow small">${h.service}</span><strong class="small">${h.before ? '' : money(h.price)}</strong></div>`)}
     </div>
+    ${(() => { const cs = (data.cancels || []).filter((x) => x.clientId === c.id).sort((p, q) => (p.day < q.day ? 1 : -1)); return cs.length ? html`<div class="section"><h3>Desmarcou ou faltou</h3>
+      ${cs.map((x) => html`<button class="line plain" key=${x.id} onClick=${() => open({ type: 'cancelView', id: x.id, back: { type: 'client', id: c.id } })}><span class="muted small w48">${ddmm(x.day)}</span><span class="grow small left">${x.reason === 'faltou' ? 'Faltou' : 'Desmarcou'}${(x.services || []).length ? ' · ' + x.services.join(' + ') : ''}</span><span class="small muted">${x.deposit ? (x.kept > 0 ? 'ficou com o sinal' : 'sinal devolvido') : ''}</span></button>`)}
+    </div>` : null; })()}
   </${Sheet}>`;
 }
 
@@ -1369,17 +1420,17 @@ function ClientForm({ data, s, close, update, toast, open }) {
 function Caixa(ctx) {
   const { data, open } = ctx;
   const [tab, setTab] = useState(ctx.hint === 'gastos' || ctx.hint === 'analise' ? ctx.hint : 'resumo');
-  const [month, setMonth] = useState(today().slice(0, 7));
+  const month = ctx.finMonth, setMonth = ctx.setFinMonth;
   const [y, m] = month.split('-').map(Number);
   const shift = (k) => { const dt = new Date(y, m - 1 + k, 1); setMonth(dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0')); };
   const byPay = data.settings.paidBy === 'pay';
   const when = (a) => (byPay && a.paidAt ? a.paidAt : a.day + 'T' + a.time);
   const paid = data.appts.filter((a) => a.paid && payDay(data.settings, a).slice(0, 7) === month).sort((a, b) => (when(a) < when(b) ? 1 : -1));
   const apptTotal = paid.reduce((t, a) => t + (a.price || 0), 0);
-  // sinais que ela ficou ao cancelar também são dinheiro recebido
-  const kept = keptIn(data, month).sort((a, b) => (keptDay(data.settings, a) < keptDay(data.settings, b) ? 1 : -1));
-  const keptTotal = kept.reduce((t, c) => t + c.kept, 0);
-  const total = apptTotal + keptTotal;
+  // tudo que entrou no mês: atendimentos, sinais (em "dia do pagamento") e sinais que ela ficou ao cancelar
+  const entries = moneyIn(data, (d) => d.slice(0, 7) === month).sort((a, b) => (a.day === b.day ? (a.type === 'appt' && b.type === 'appt' ? (when(a.a) < when(b.a) ? 1 : -1) : 0) : a.day < b.day ? 1 : -1));
+  const total = sumIn(entries);
+  const sinalTotal = sumIn(entries.filter((x) => x.type !== 'appt'));
   const gastos = data.purchases.filter((p) => p.date.slice(0, 7) === month).sort((a, b) => (a.date < b.date ? 1 : -1));
   const gTotal = gastos.reduce((t, p) => t + num(p.amount), 0);
   const T = today();
@@ -1409,7 +1460,7 @@ function Caixa(ctx) {
     <div class="seg" role="tablist">${[['resumo', 'Recebido'], ['analise', 'Análise'], ['gastos', 'Gastos']].map(([id, label]) => html`<button role="tab" aria-selected=${tab === id ? 'true' : 'false'} class=${tab === id ? 'on' : ''} onClick=${() => setTab(id)}>${label}</button>`)}</div>
 
     ${tab === 'resumo' ? html`
-      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:var(--on-hero-muted)">${paid.length} atendimento${paid.length === 1 ? '' : 's'}${keptTotal ? ' + ' + money(keptTotal) + ' de sinal' : ''} · lucro ${money(total - gTotal)}</span></div></section>
+      <section class="card dark"><div class="col"><span class="small" style="color:var(--on-hero-muted)">Recebido em ${MONTHS[m - 1]}</span><strong class="big">${money(total)}</strong><span class="small" style="color:var(--on-hero-muted)">${paid.length} atendimento${paid.length === 1 ? '' : 's'}${sinalTotal ? ' + ' + money(sinalTotal) + ' de sinal' : ''} · lucro ${money(total - gTotal)}</span></div></section>
       <div class="grid2">
         <div class="card stat"><span class="muted small">Ticket médio</span><strong>${money(paid.length ? apptTotal / paid.length : 0)}</strong></div>
         <button class=${'card stat tap' + (showWeek ? ' on' : '')} aria-expanded=${showWeek ? 'true' : 'false'} onClick=${() => setShowWeek(!showWeek)}>
@@ -1438,17 +1489,16 @@ function Caixa(ctx) {
       </section>` : null}
       <section class="card">
         <h2>Pagamentos</h2>
-        ${paid.length === 0 && !kept.length ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
-        ${paid.map((a) => html`<button class="line plain" onClick=${() => open({ type: 'appt', id: a.id })}>
-          <span class="muted small w48">${ddmm(payDay(data.settings, a))}</span>
-          <span class="grow col left"><strong class="small">${apptName(data, a)}</strong><span class="muted tiny">${(a.services || []).join(' + ')} · ${(a.pays || []).map((p) => p.method).join(' + ')}</span></span>
-          <strong class="small">${money(a.price)}</strong>
+        ${entries.length === 0 ? html`<p class="muted small">Nenhum pagamento neste mês. Na agenda, toque em "Marcar pago" depois de cada atendimento.</p>` : null}
+        ${entries.map((x) => x.type === 'kept' ? html`<button class="line plain" key=${x.c.id} onClick=${() => open({ type: 'cancelView', id: x.c.id })}>
+          <span class="muted small w48">${ddmm(x.day)}</span>
+          <span class="grow col left"><strong class="small">${x.c.name}</strong><span class="muted tiny">Sinal que ficou · ${x.c.reason === 'faltou' ? 'faltou' : 'desmarcou'} o horário de ${dm(x.c.day)} · ${(x.c.deposit || {}).method || 'Pix'}</span></span>
+          <strong class="small">${money(x.amount)}</strong>
+        </button>` : html`<button class="line plain" key=${x.type + x.a.id} onClick=${() => open({ type: x.a.paid ? 'appt' : 'apptView', id: x.a.id })}>
+          <span class="muted small w48">${ddmm(x.day)}</span>
+          <span class="grow col left"><strong class="small">${apptName(data, x.a)}</strong><span class="muted tiny">${x.type === 'dep' ? 'Sinal do horário de ' + dm(x.a.day) + ' · ' + (x.a.deposit.method || 'Pix') : (x.a.services || []).join(' + ') + ' · ' + (x.a.pays || []).filter((p) => !(x.lessDep && p.sinal)).map((p) => p.method).join(' + ') + (x.lessDep ? ' · sem o sinal de ' + money(x.lessDep) + ', que entrou antes' : '')}</span></span>
+          <strong class="small">${money(x.amount)}</strong>
         </button>`)}
-        ${kept.map((c) => html`<div class="line" key=${c.id}>
-          <span class="muted small w48">${ddmm(keptDay(data.settings, c))}</span>
-          <span class="grow col left"><strong class="small">${c.name}</strong><span class="muted tiny">Sinal que ficou · ${c.reason === 'faltou' ? 'faltou' : 'desmarcou'} o horário de ${dm(c.day)} · ${(c.deposit || {}).method || 'Pix'}</span></span>
-          <strong class="small">${money(c.kept)}</strong>
-        </div>`)}
       </section>` : null}
 
     ${tab === 'analise' ? html`<${Analise} data=${data} month=${month} />` : null}
@@ -1473,9 +1523,8 @@ function monthStats(data, month, cut) {
   const inCut = (d) => d.slice(0, 7) === month && (!cut || +d.slice(8, 10) <= cut);
   const rows = data.appts.filter((a) => a.paid && inCut(payDay(data.settings, a)));
   const apptTotal = rows.reduce((t, a) => t + (a.price || 0), 0);
-  // sinal que ficou de horário cancelado entra no recebido, mas não conta como atendimento nem no ticket médio
-  const kept = (data.cancels || []).filter((c) => c.kept > 0 && inCut(keptDay(data.settings, c))).reduce((t, c) => t + c.kept, 0);
-  const total = apptTotal + kept;
+  // tudo que entrou (sinais incluídos); sinal não conta como atendimento nem no ticket médio
+  const total = sumIn(moneyIn(data, inCut));
   const spent = data.purchases.filter((p) => inCut(p.date)).reduce((t, p) => t + num(p.amount), 0);
   return { rows, total, n: rows.length, avg: rows.length ? apptTotal / rows.length : 0, spent, profit: total - spent };
 }
@@ -1513,8 +1562,9 @@ function Analise({ data, month }) {
     : monthStats(data, prevMonth(month, +cmpK), cut);
   // previsão do mês: o que já está marcado e ainda não foi pago entra sempre; o ritmo só a partir do dia 7
   // (nos primeiros dias, um atendimento caro vira uma previsão absurda)
-  const booked = cur ? data.appts.filter((x) => !x.paid && x.day.slice(0, 7) === month && x.day >= T).reduce((t, x) => t + due(x), 0) : 0;
-  const byPace = cur && cut >= 7 ? Math.round((a.total / cut) * dim / 50) * 50 : 0;
+  // marcados e ainda não pagos do mês, inclusive os que já passaram e ela ainda vai acertar
+  const booked = cur ? data.appts.filter((x) => !x.paid && x.day.slice(0, 7) === month).reduce((t, x) => t + due(x), 0) : 0;
+  const byPace = cur && cut >= 7 ? Math.round((a.total / cut) * dim / 10) * 10 : 0;
   const proj = cur ? Math.max(byPace, a.total + booked) : a.total;
   const projTxt = !cur || !a.n ? '' : cut >= 7 ? 'se continuar assim, fecha o mês em ' : booked ? 'com o que já está marcado, chega a ' : '';
   // destaques
@@ -1547,7 +1597,8 @@ function Analise({ data, month }) {
     <section class="card dark an-hero"><div class="col">
       <span class="small" style="color:var(--on-hero-muted)">Recebido ${cur ? 'até hoje' : 'em ' + MONTHS[mm - 1]}</span>
       <strong class="big">${money(a.total)}</strong>
-      <span class="hero-sub">${a.n} atendimento${a.n === 1 ? '' : 's'} · ${projTxt ? html`${projTxt}<b>${money(proj)}</b>` : html`lucro <b>${money(a.profit)}</b>`}</span>
+      <span class="hero-sub">${a.n} atendimento${a.n === 1 ? '' : 's'} · lucro <b>${money(a.profit)}</b>${a.spent ? html` (gastos ${money(a.spent)})` : ''}</span>
+      ${projTxt ? html`<span class="hero-sub">${cap(projTxt)}<b>${money(proj)}</b></span>` : null}
     </div></section>
 
     ${!a.n ? null : hasHist ? html`<section class="card">
@@ -1565,7 +1616,7 @@ function Analise({ data, month }) {
       ${[[AN_ICONS.star, 'Serviço que mais rendeu', svc[0] && svc[0].label, svc[0] && money(Math.round(svc[0].sum))],
          [AN_ICONS.cal, 'Dia mais forte', wd[0] && cap(wd[0].label), wd[0] && money(wd[0].sum)],
          firstAppMonth ? [AN_ICONS.heart, 'Clientes do mês', ids.length === 1 ? '1 cliente atendida' : ids.length + ' clientes atendidas', '1º mês no app'] : [AN_ICONS.heart, 'Clientes do mês', novas === 1 ? '1 veio pela 1ª vez' : novas + ' vieram pela 1ª vez', (ids.length - novas) + ' já tinham vindo'],
-         [AN_ICONS.card, 'Pagamento preferido', pay[0] && pay[0].label, pay[0] && Math.round((pay[0].sum / (a.total || 1)) * 100) + '% do recebido']]
+         [AN_ICONS.card, 'Pagamento preferido', pay[0] && pay[0].label, pay[0] && Math.round((pay[0].sum / (pay.reduce((t, x) => t + x.sum, 0) || 1)) * 100) + '%']]
         .map(([ic, t, v, s]) => html`<div class="hl-row"><span class="hl-ic"><${Icon} d=${ic} /></span><span class="col grow"><span class="muted small">${t}</span><strong>${v || '—'}</strong></span><span class="muted small right-t">${s || ''}</span></div>`)}
     </section>` : html`<p class="muted small center-t">Nenhum atendimento pago neste mês ainda.</p>`}
 
