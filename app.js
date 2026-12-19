@@ -327,7 +327,7 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
   const close = () => setSheet(null);
-  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); if (h) setHintN((x) => x + 1); if (s === 'fin' && h !== 'receber' && h !== 'atrasados') setFinMonth(today().slice(0, 7)); };
+  const go = (s, h) => { setScreen(s); setSheet(null); setHint(h || null); if (h) setHintN((x) => x + 1); if (s === 'fin' && !(screen === 'fin' && (h === 'receber' || h === 'atrasados'))) setFinMonth(today().slice(0, 7)); };
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
   const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint, finMonth, setFinMonth };
@@ -1563,7 +1563,8 @@ function Analise({ data, month }) {
   // previsão do mês: o que já está marcado e ainda não foi pago entra sempre; o ritmo só a partir do dia 7
   // (nos primeiros dias, um atendimento caro vira uma previsão absurda)
   // marcados e ainda não pagos do mês, inclusive os que já passaram e ela ainda vai acertar
-  const booked = cur ? data.appts.filter((x) => !x.paid && x.day.slice(0, 7) === month).reduce((t, x) => t + due(x), 0) : 0;
+  // (em "dia do pagamento" o sinal já pago está no recebido; em "dia do atendimento" ele entra junto com o horário)
+  const booked = cur ? data.appts.filter((x) => !x.paid && x.day.slice(0, 7) === month).reduce((t, x) => t + (data.settings.paidBy === 'pay' ? due(x) : (x.price || 0)), 0) : 0;
   const byPace = cur && cut >= 7 ? Math.round((a.total / cut) * dim / 10) * 10 : 0;
   const proj = cur ? Math.max(byPace, a.total + booked) : a.total;
   const projTxt = !cur || !a.n ? '' : cut >= 7 ? 'se continuar assim, fecha o mês em ' : booked ? 'com o que já está marcado, chega a ' : '';
