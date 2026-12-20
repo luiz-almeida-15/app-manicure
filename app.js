@@ -988,24 +988,41 @@ function NewApptSheet(ctx) {
 // ---------- Remarcar ----------
 function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
   const a = data.appts.find((x) => x.id === s.id);
-  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', manual: null, notify: true, ...(s.keep || {}), ...(s.day ? { day: s.day } : {}) });
+  const [st, setSt] = useState({ day: s.day || (a && a.day >= today() ? a.day : today()), time: '', manual: null, notify: true, services: a ? (a.services || []).slice() : [], ...(s.keep || {}), ...(s.day ? { day: s.day } : {}) });
   if (!a) return null;
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const T = today();
-  const times = freeTimes(data, st.day, a.dur || 30, a.id).filter((t) => !(st.day === a.day && t === a.time));
+  // troca de serviço junto com a remarcação: duração e preço vêm da tabela; sem troca, fica tudo como estava
+  const svcBy = Object.fromEntries(data.services.map((x) => [x.name, x]));
+  const orig = a.services || [];
+  const changed = st.services.length !== orig.length || st.services.some((n) => !orig.includes(n));
+  const dur = changed ? (st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].dur : 0), 0) || a.dur || 30) : (a.dur || 30);
+  const price = changed ? st.services.reduce((t, n) => t + (svcBy[n] ? svcBy[n].price : 0), 0) : a.price;
+  // serviço que saiu da tabela continua aparecendo para poder ser tirado
+  const svcNames = data.services.map((x) => x.name).concat(orig.filter((n) => !svcBy[n]));
+  const times = freeTimes(data, st.day, dur, a.id).filter((t) => !(st.day === a.day && t === a.time));
   const time = st.manual != null ? (/^\d\d:\d\d$/.test(st.manual) && !(st.day === a.day && st.manual === a.time) ? st.manual : '') : times.includes(st.time) ? st.time : '';
   const name = apptName(data, a);
-  const svc = (a.services || []).join(' + ');
+  const svc = st.services.join(' + ');
+  const missing = !st.services.length ? 'Escolha pelo menos um serviço.' : '';
   const save = () => {
-    if (!time) return;
-    update((n) => { const x = n.appts.find((y) => y.id === a.id); x.day = st.day; x.time = time; x.confirmed = false; });
+    if (!time || missing) return;
+    update((n) => {
+      const x = n.appts.find((y) => y.id === a.id); x.day = st.day; x.time = time; x.confirmed = false;
+      if (changed) { x.services = st.services.slice(); x.dur = dur; x.price = price; }
+    });
     setDay(st.day);
     toast('Horário de ' + first(name) + ' remarcado para ' + dayLabel(st.day) + ' às ' + time + '.');
-    if (st.notify) open({ type: 'msg', key: 'resched', title: 'Avisar remarcação', to: name, phone: apptPhone(data, a), make: (cfg) => msgText(cfg, 'resched', apptVals(name, st.day, time, svc, a.price)) });
+    if (st.notify) open({ type: 'msg', key: 'resched', title: 'Avisar remarcação', to: name, phone: apptPhone(data, a), make: (cfg) => msgText(cfg, 'resched', apptVals(name, st.day, time, svc, price)) });
     else close();
   };
-  return html`<${Sheet} title="Remarcar" onClose=${close} footer=${html`<button class="btn primary" disabled=${!time} onClick=${save}>${time ? 'Remarcar para ' + dayLabel(st.day) + ' às ' + time : 'Escolha o novo horário'}</button>`}>
-    <div class="card tint"><strong>${name} · ${svc} · ${a.dur} min</strong><span class="small">Estava em ${dayLabel(a.day)} às ${a.time}</span></div>
+  return html`<${Sheet} title="Remarcar" onClose=${close} footer=${html`${missing ? html`<span class="muted small center-t">${missing}</span>` : null}<button class="btn primary" disabled=${!time || !!missing} onClick=${save}>${time ? 'Remarcar para ' + dayLabel(st.day) + ' às ' + time : 'Escolha o novo horário'}</button>`}>
+    <div class="card tint"><strong>${name} · ${orig.join(' + ')} · ${a.dur} min</strong><span class="small">Estava em ${dayLabel(a.day)} às ${a.time}</span></div>
+    <div class="section">
+      <h3>Serviço</h3>
+      <div class="pills">${svcNames.map((nm) => html`<${Pill} on=${st.services.includes(nm)} onClick=${() => set({ services: st.services.includes(nm) ? st.services.filter((n) => n !== nm) : st.services.concat([nm]) })}>${nm}</${Pill}>`)}</div>
+      <span class="muted small">${!st.services.length ? 'Escolha pelo menos um serviço.' : changed ? 'Trocou o serviço: ' + dur + ' min · ' + money(price) + ' (da sua tabela)' + (a.price !== price ? ', antes ' + money(a.price) : '') + '.' : 'Mesmo serviço. Toque para trocar, se ela quiser outro.'}</span>
+    </div>
     <div class="section">
       <h3>Novo dia</h3>
       <div class="week">${[0, 1, 2, 3, 4, 5, 6].map((i) => { const id = addD(T, i); return html`<button class=${'wday' + (st.day === id ? ' on' : '')} onClick=${() => set({ day: id })}><span class="small">${i === 0 ? 'Hoje' : WDS[pd(id).getDay()]}</span><strong>${pd(id).getDate()}</strong></button>`; })}</div>
@@ -1013,7 +1030,7 @@ function ReschedSheet({ data, s, open, close, update, toast, setDay }) {
     </div>
     <div class="section">
       <h3>Horários livres</h3>
-      <${TimePick} data=${data} day=${st.day} len=${a.dur || 30} ignoreId=${a.id} times=${times} st=${st} set=${set} empty="Sem horário livre neste dia. Escolha outro dia ou toque em Outro horário." />
+      <${TimePick} data=${data} day=${st.day} len=${dur} ignoreId=${a.id} times=${times} st=${st} set=${set} empty="Sem horário livre neste dia. Escolha outro dia ou toque em Outro horário." />
     </div>
     <div class="row between section">
       <div class="col"><strong>Avisar no WhatsApp</strong><span class="muted small">Abre a mensagem pronta com o novo horário.</span></div>
