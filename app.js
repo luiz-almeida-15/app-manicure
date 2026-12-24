@@ -8,6 +8,7 @@ import {
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
+import { buildSheets, saveSheets } from './exportar.js';
 
 const ACCENT = '#B23A64';
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -403,7 +404,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, deposit: DepositSheet, cancelView: CancelSheet, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet, exportar: ExportSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -1782,6 +1783,7 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDe
     <div class="stack">
       <button class="btn ghost" onClick=${() => go('servicos')}>Serviços e preços</button>
       <button class="btn ghost" onClick=${() => open({ type: 'msgs' })}>Minhas mensagens</button>
+      <button class="btn ghost" onClick=${() => open({ type: 'exportar' })}>Exportar para planilha</button>
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
     </div>
@@ -1808,6 +1810,37 @@ function DeleteAccount({ onDeleted }) {
     ${err ? html`<p class="error" role="alert">${err}</p>` : null}
     <div class="row gap"><button type="button" class="btn small danger" disabled=${!ok || busy} onClick=${go}>${busy ? 'Apagando…' : 'Apagar para sempre'}</button><button type="button" class="btn small ghost" onClick=${() => { setAsk(false); setTyped(''); }}>Não</button></div>
   </div>`;
+}
+
+// ---------- Exportar para planilha ----------
+function ExportSheet({ data, open, close, toast }) {
+  const sheets = useMemo(() => buildSheets(data), [data]);
+  const [busy, setBusy] = useState(false);
+  const count = Object.fromEntries(sheets.map((x) => [x.name, x.rows.length]));
+  const mobile = isIOS() || /android/i.test(navigator.userAgent);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await saveSheets(sheets, mobile);
+      if (r !== 'cancelled') { toast(r === 'shared' ? 'Planilha pronta.' : 'Planilha baixada.'); close(); }
+    } catch (e) { toast('Não deu para gerar a planilha. Tente de novo.'); }
+    setBusy(false);
+  };
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  return html`<${Sheet} title="Exportar para planilha" onClose=${() => open({ type: 'conta' })} footer=${html`<button class="btn primary" disabled=${busy} onClick=${save}><${Icon} d=${mobile ? P.share : P.download} /> ${busy ? 'Abrindo…' : 'Gerar planilha'}</button>`}>
+    <p class="muted small">Um arquivo com tudo desde o começo, que abre no Excel, no Numbers e no Google Planilhas.</p>
+    <div class="card">
+      <h2>O que vai no arquivo</h2>
+      <dl class="facts">
+        <dt>Clientes</dt><dd>${plural(count.Clientes, 'cliente', 'clientes')}</dd>
+        <dt>Recebido</dt><dd>${plural(count.Recebido, 'recebimento', 'recebimentos')}</dd>
+        <dt>Gastos</dt><dd>${plural(count.Gastos, 'gasto', 'gastos')}</dd>
+        <dt>Resumo por mês</dt><dd>${plural(count['Resumo por mês'], 'mês', 'meses')}</dd>
+      </dl>
+    </div>
+    ${mobile ? html`<p class="small">${isIOS() ? html`Para guardar no iPhone, escolha <strong>Salvar em Arquivos</strong>. Também dá para mandar por WhatsApp ou e-mail.` : 'Se o celular não abrir as opções de envio, o arquivo vai para Downloads.'}</p>` : null}
+    <p class="muted small">O arquivo tem nome e telefone das suas clientes: guarde em um lugar só seu.</p>
+  </${Sheet}>`;
 }
 
 // ---------- Minhas mensagens ----------
