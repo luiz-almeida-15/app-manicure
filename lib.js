@@ -104,7 +104,7 @@ export function emptyData(name) {
     profile: { name: name || '' },
     settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false, onboarded: false },
     services: DEFAULT_SERVICES.map((s) => ({ ...s, id: uid() })),
-    clients: [], leads: [], appts: [], purchases: [], cancels: []
+    clients: [], leads: [], appts: [], purchases: [], cancels: [], waits: []
   };
 }
 
@@ -174,6 +174,33 @@ export function clashOf(data, a) {
   const b = toMin(a.time), e = b + (a.dur || 30);
   return data.appts.find((x) => x.id !== a.id && x.day === a.day && b < toMin(x.time) + (x.dur || 30) && e > toMin(x.time)) || null;
 }
+
+// ---------- lista de espera ----------
+// Cada espera: quem é (clientId, leadId ou só name/phone), services, quando pode
+// (day = um dia só; wds = dias da semana; os dois vazios = qualquer dia) e period ('' = qualquer hora).
+export const PERIODS = { manha: ['Manhã', 'de manhã', 0, 720], tarde: ['Tarde', 'à tarde', 720, 1080], noite: ['Noite', 'à noite', 1080, 1440] };
+export const waitDur = (data, w) => (w.services || []).reduce((t, n) => { const s = data.services.find((x) => x.name === n); return t + (s ? s.dur : 0); }, 0) || 30;
+export const waitGone = (w) => !!w.day && w.day < today();
+export function waitWhen(w) {
+  const d = w.day ? dayWord(w.day) : (w.wds || []).length ? w.wds.slice().sort().map((i) => WDL[i]).join(', ').replace(/, ([^,]*)$/, ' e $1') : 'qualquer dia';
+  return d + (PERIODS[w.period] ? ', ' + PERIODS[w.period][1] : '');
+}
+// Que horas ela caberia na vaga que abriu (slot = { day, time, dur }); '' se não serve.
+// O serviço dela pode ser mais longo que a vaga, desde que caiba no tempo livre em volta.
+export function waitFit(data, w, slot) {
+  if (slot.day < today() || (w.day ? w.day !== slot.day : (w.wds || []).length && !w.wds.includes(pd(slot.day).getDay()))) return '';
+  const len = waitDur(data, w), b = toMin(slot.time), e = b + (slot.dur || 30);
+  const p = PERIODS[w.period];
+  const n = new Date(), nowMin = slot.day === today() ? n.getHours() * 60 + n.getMinutes() : -1;
+  const exact = b > nowMin && b + len <= Math.max(e, toMin(data.settings.end || '19:00')) && !clashOf(data, { day: slot.day, time: slot.time, dur: len });
+  return (exact ? [slot.time] : []).concat(freeTimes(data, slot.day, len))
+    .find((t) => { const m = toMin(t); return m < e && m + len > b && (!p || (m >= p[2] && m < p[3])); }) || '';
+}
+// Quem está esperando e cabe na vaga, por ordem de chegada (menos quem acabou de desmarcar)
+export const waitMatches = (data, slot, except = {}) => (data.waits || [])
+  .filter((w) => !(except.clientId && w.clientId === except.clientId) && !(except.leadId && w.leadId === except.leadId))
+  .map((w) => ({ w, time: waitFit(data, w, slot) })).filter((x) => x.time)
+  .sort((x, y) => (x.w.createdAt < y.w.createdAt ? -1 : 1));
 
 // Aviso para horário digitado à mão (não bloqueia, só avisa)
 export function timeWarning(data, day, time, len, ignoreId, past) {
@@ -270,6 +297,7 @@ export const MSGS = {
   presence: { group: 'Agenda', title: 'Confirmação de presença', fields: [...AG, 'sinal'], note: 'Vai pelo botão Confirmar no horário já marcado, na Agenda e no Início.', text: 'Oi, [nome]! Passando para confirmar seu horário de [dia] às [horário] ([serviço]). Posso contar com você? Me responde aqui, por favor.' },
   remind: { group: 'Agenda', title: 'Lembrete da véspera', fields: AG, text: 'Oi, [nome]! Lembrete: [dia] às [horário] tem seu horário de [serviço]. Qualquer imprevisto me avisa, tá? Até lá!' },
   resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
+  wait: { group: 'Agenda', title: 'Vagou um horário', fields: AG, note: 'Vai para quem está na lista de espera, quando alguém desmarca ou remarca.', text: 'Oi, [nome]! Vagou um horário [dia] às [horário] e lembrei de você ([serviço]). Quer que eu reserve? Me responde aqui, por favor.' },
   lead: { group: 'Leads', title: 'Retorno de lead', fields: ['nome', 'interesse'], text: 'Oi, [nome]! Obrigada pelo contato. Sobre [interesse], tenho horários livres esta semana. Qual dia fica melhor para você?' },
   bday: { group: 'Clientes', title: 'Aniversário', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?' },
   due: { group: 'Clientes', title: 'Hora de voltar', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Já está na hora de fazer [serviço] de novo. Tenho horários esta semana, quer que eu reserve um para você?' },
@@ -321,7 +349,7 @@ export function clientMessage(c, settings) {
 // ---------- vários aparelhos ----------
 // Cada item (cliente, lead, horário, gasto, serviço) guarda quando mudou (u). O que foi apagado fica anotado em del.
 // Assim, quando dois aparelhos salvam, o app junta os dois em vez de um apagar o que o outro fez.
-export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services', 'cancels'];
+export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services', 'cancels', 'waits'];
 const PARTS = ['settings', 'profile'];
 
 export function stampChanges(prev, next, now = Date.now()) {

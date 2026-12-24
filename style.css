@@ -319,3 +319,9 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .ag-tools .seg { padding: 3px; }
 .ag-tools .seg button { min-height: 36px; font-size: 13px; }
 .ag-new { white-space: nowrap; padding: 0 14px; }
+.ag-wait { padding: 0 12px; min-height: 44px; font-size: 14px; gap: 6px; flex: 0 0 auto; }
+.ag-wait-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 12px; line-height: 20px; }
+.wait-wd { min-height: 44px; }
+.ag-month { padding: 0 8px; white-space: nowrap; }
+@media (max-width: 400px) { .ag-month { font-size: 14px; } .ag-month svg { display: none; } }
+@media (max-width: 350px) { .ag-month { font-size: 13px; line-height: 1.2; white-space: normal; } }
