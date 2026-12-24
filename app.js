@@ -403,7 +403,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, deposit: DepositSheet, cancelView: CancelSheet, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet, goal: GoalSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -465,6 +465,7 @@ function Inicio(ctx) {
         <button class="card stat tap" onClick=${() => go('fin', 'gastos')}><span class="muted small">Gastos</span><strong>${money(spent)}</strong></button>
         <button class="card stat tap" onClick=${() => go('fin', 'analise')}><span class="muted small">Lucro</span><strong class=${received - spent < 0 ? 'amber' : 'green'}>${money(received - spent)}</strong></button>
       </div>
+      <${GoalCard} data=${data} month=${month} received=${received} open=${open} />
       ${late.length ? html`<button class="card line plain late-line" onClick=${() => go('fin', 'atrasados')}>
         <span class="grow col left"><strong class="small">${late.length === 1 ? '1 atendimento' : late.length + ' atendimentos'} de semanas anteriores sem pagamento</strong><span class="small amber">${money(late.reduce((t, a) => t + due(a), 0))} a receber. Toque para ver.</span></span>
         <${Icon} d=${P.right} />
@@ -495,6 +496,48 @@ function Inicio(ctx) {
       </div>
     </section>
 `;
+}
+
+// Meta do mês: quanto ela quer receber (settings.goal, vale para todos os meses até ela mudar) e quanto falta
+function GoalCard({ data, month, received, open }) {
+  const goal = num(data.settings.goal);
+  const mName = MONTHS[Number(month.slice(5, 7)) - 1];
+  const edit = () => open({ type: 'goal' });
+  if (!(goal > 0)) return html`<button class="card line plain goal-new" onClick=${edit}>
+    <span class="grow col left"><strong class="small">Definir meta do mês</strong><span class="muted small">Diga quanto quer faturar e veja aqui quanto falta.</span></span>
+    <${Icon} d=${P.right} />
+  </button>`;
+  const miss = Math.round((goal - received) * 100) / 100;
+  const pct = Math.max(0, Math.min(100, Math.floor((received / goal) * 100)));
+  // o que ainda vai entrar dos atendimentos deste mês (mesma conta da previsão da Análise)
+  const booked = data.appts.filter((a) => !a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (data.settings.paidBy === 'pay' ? due(a) : (a.price || 0)), 0);
+  const after = Math.round((miss - booked) * 100) / 100;
+  return html`<button class="card stat tap goal" onClick=${edit}>
+    <span class="row between baseline"><span class="muted small">Meta de ${mName}</span><span class="muted small">${money(goal)} ›</span></span>
+    <strong class=${miss <= 0 ? 'green' : ''}>${miss > 0 ? 'Faltam ' + money(miss) : miss < 0 ? 'Meta batida! ' + money(-miss) + ' a mais' : 'Meta batida!'}</strong>
+    <span class="track" aria-hidden="true"><span class=${'fill' + (miss <= 0 ? ' done' : '')} style=${{ width: pct + '%' }} /></span>
+    <span class="muted small">${pct}% da meta${miss > 0 && booked > 0 ? (after > 0 ? '. Recebendo os horários já marcados, faltam ' + money(after) + '.' : '. Recebendo os horários já marcados, você bate a meta.') : ''}</span>
+  </button>`;
+}
+
+function GoalSheet({ data, close, update, toast }) {
+  const cur = num(data.settings.goal);
+  const [v, setV] = useState(() => (cur > 0 ? fmt2(cur).replace(',00', '') : ''));
+  const amount = num(v);
+  const T = today(), lastM = iso(new Date(pd(T).getFullYear(), pd(T).getMonth() - 1, 1)).slice(0, 7);
+  const last = sumIn(moneyIn(data, (d) => d.slice(0, 7) === lastM));
+  const save = () => {
+    if (!(amount > 0)) return;
+    update((n) => { n.settings.goal = amount; });
+    toast('Meta de ' + money(amount) + ' por mês salva.');
+    close();
+  };
+  const remove = () => { update((n) => { delete n.settings.goal; }); toast('Meta removida.'); close(); };
+  return html`<${Sheet} title="Meta do mês" onClose=${close} footer=${html`<button class="btn primary" disabled=${!(amount > 0)} onClick=${save}>Salvar meta</button>`}>
+    <${Field} label="Quanto você quer faturar por mês?" hint=${last > 0 ? 'Em ' + MONTHS[Number(lastM.slice(5, 7)) - 1] + ' você recebeu ' + money(last) + '.' : ''}><div class="money-in wide"><span>R$</span><input inputmode="decimal" placeholder="Ex.: 4.000" value=${v} onInput=${(e) => setV(e.target.value)} /></div></${Field}>
+    <p class="muted small">Conta o que você recebeu, sem descontar os gastos. A meta se repete todo mês até você mudar.</p>
+    ${cur > 0 ? html`<button class="link self-start" onClick=${remove}>Remover meta</button>` : null}
+  </${Sheet}>`;
 }
 
 // Menu do botão com as iniciais: atalhos rápidos a um toque + Minha conta.
