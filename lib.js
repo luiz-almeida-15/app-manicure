@@ -104,7 +104,7 @@ export function emptyData(name) {
     profile: { name: name || '' },
     settings: { deposit: { on: false, value: 20 }, start: '08:00', end: '19:00', servicesChecked: false, onboarded: false },
     services: DEFAULT_SERVICES.map((s) => ({ ...s, id: uid() })),
-    clients: [], leads: [], appts: [], purchases: [], cancels: []
+    clients: [], leads: [], appts: [], purchases: [], cancels: [], photos: []
   };
 }
 
@@ -193,7 +193,7 @@ export function clientProfiles(data) {
   const paid = data.appts.filter((a) => a.paid && a.clientId);
   const list = data.clients.map((c) => {
     const mine = paid.filter((a) => a.clientId === c.id).sort((a, b) => (a.day < b.day ? 1 : -1));
-    const history = mine.map((a) => ({ date: a.day, service: (a.services || []).join(' + '), price: a.price || 0 }));
+    const history = mine.map((a) => ({ id: a.id, date: a.day, service: (a.services || []).join(' + '), price: a.price || 0 }));
     if (c.lastVisit && !history.some((h) => h.date === c.lastVisit)) {
       history.push({ date: c.lastVisit, service: 'Visita antes do app', price: 0, before: true });
       history.sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -321,7 +321,7 @@ export function clientMessage(c, settings) {
 // ---------- vários aparelhos ----------
 // Cada item (cliente, lead, horário, gasto, serviço) guarda quando mudou (u). O que foi apagado fica anotado em del.
 // Assim, quando dois aparelhos salvam, o app junta os dois em vez de um apagar o que o outro fez.
-export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services', 'cancels'];
+export const COLS = ['clients', 'leads', 'appts', 'purchases', 'services', 'cancels', 'photos'];
 const PARTS = ['settings', 'profile'];
 
 export function stampChanges(prev, next, now = Date.now()) {

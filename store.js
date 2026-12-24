@@ -77,6 +77,12 @@ async function token() {
   return refreshing;
 }
 
+// Chamada direta com o login dela (usada pelas fotos, que mandam e recebem arquivo em vez de texto)
+export async function authFetch(path, opts = {}) {
+  const t = await token();
+  return fetch(SUPABASE_URL + path, { ...opts, headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + t, ...(opts.headers || {}) } });
+}
+
 export async function signIn(email, password) {
   const j = await call('/auth/v1/token?grant_type=password', {
     method: 'POST', headers: hdr(), body: JSON.stringify({ email: email.trim(), password })
