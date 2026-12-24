@@ -98,6 +98,25 @@ export const DEFAULT_SERVICES = [
   ['Alongamento em gel', 120, 90], ['Manutenção do gel', 100, 90], ['Spa dos pés', 90, 90]
 ].map(([name, price, dur]) => ({ id: uid(), name, price, dur }));
 
+// Lembrete de retorno: em quantos dias a cliente deve voltar depois de cada serviço (x.back; 0 = não lembrar).
+// Enquanto a manicure não mexe no serviço, vale a sugestão pelo nome.
+const BACK_HINT = { mao: 15, pe: 15, 'pe e mao': 15, 'esmaltacao em gel': 21, 'alongamento em gel': 21, 'manutencao do gel': 21, 'spa dos pes': 30 };
+export const backDays = (x) => (x.back != null ? Number(x.back) || 0 : BACK_HINT[norm(x.name).trim()] || 0);
+// O que ela volta para fazer (x.backTo = id de outro serviço). Alongamento volta para a manutenção, se ela existir na tabela.
+export function backTarget(services, x) {
+  const to = x.backTo != null ? services.find((y) => y.id === x.backTo)
+    : norm(x.name).trim() === 'alongamento em gel' ? services.find((y) => norm(y.name).trim() === 'manutencao do gel') : null;
+  return to || x;
+}
+// Retorno de uma cliente a partir do último atendimento dela (pago ou não). Com vários serviços, vale o que vence primeiro.
+function nextBack(data, c, T) {
+  const last = data.appts.filter((a) => a.clientId === c.id && (a.paid ? a.day <= T : a.day < T)).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1))[0];
+  if (!last || (c.lastVisit && c.lastVisit > last.day)) return null;
+  const svc = data.services.filter((x) => (last.services || []).includes(x.name) && backDays(x) > 0).sort((a, b) => backDays(a) - backDays(b))[0];
+  if (!svc) return null;
+  return { did: svc.name, service: backTarget(data.services, svc).name, every: backDays(svc), days: diffD(T, last.day), due: addD(last.day, backDays(svc)) };
+}
+
 export function emptyData(name) {
   return {
     v: 1,
@@ -226,23 +245,39 @@ export function clientProfiles(data) {
       bdIn = Math.round((bd - now) / 86400000);
     }
     const due = every !== null && !none ? addD(dates[0], every) : null;
-    // some quando passa de 30 dias, ou de uma vez e meia o ritmo dela (quem vem a cada 40 dias só some depois de 60)
-    const goneAfter = every ? Math.max(30, Math.round(every * 1.5)) : 30;
+    // horário já marcado de hoje em diante: não precisa chamar
+    const booked = data.appts.filter((a) => a.clientId === c.id && !a.paid && a.day >= T).map((a) => a.day).sort()[0] || null;
+    const back = nextBack(data, c, T);
+    const backNow = !!back && !booked && back.due <= T && back.days <= 120;
+    // some quando passa de 30 dias, ou de uma vez e meia o ritmo dela (quem vem a cada 40 dias só some depois de 60),
+    // e nunca antes de uma semana depois da hora de refazer o serviço
+    const goneAfter = Math.max(30, every ? Math.round(every * 1.5) : 0, back ? back.every + 7 : 0);
     const overdue = every !== null && !none && days > every + 3 && days <= goneAfter;
-    return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none, goneAfter };
+    return { ...c, history, days, every, fav, spent, visits, method, bdIn, due, overdue, gaps, backIdx, returned, recent, none, goneAfter, booked, back, backNow };
   });
   const top = list.filter((x) => x.spent > 0).sort((a, b) => b.spent - a.spent).slice(0, 2).map((x) => x.id);
   // VIP: entre as 2 que mais gastaram com pelo menos 3 atendimentos ou R$ 300 gastos, ou quem indicou 2 ou mais
   list.forEach((c) => {
     c.badge = c.none ? 'Nova' : c.days > c.goneAfter ? 'Sumida' : (top.includes(c.id) && (c.visits >= 3 || c.spent >= 300)) || (c.refs || 0) >= 2 ? 'VIP' : c.visits <= 2 ? 'Nova' : (c.returned && c.recent < 3) ? 'Voltou' : 'Fiel';
   });
+  // Quem chamar: hora de refazer o serviço, passou do ritmo ou sumiu. Fica de fora quem já tem horário marcado
+  // e quem foi chamada nos últimos 7 dias (c.called), para não mandar mensagem repetida.
+  list.forEach((c) => {
+    c.toCall = !c.booked && !(c.called && diffD(T, c.called) < 7) && (c.badge === 'Sumida' ? c.days <= 120 : c.overdue || c.backNow);
+    c.lateBy = Math.max(c.none ? 0 : c.days - (c.every || 30), c.backNow ? c.back.days - c.back.every : -999);
+  });
   return list;
 }
 
+export const agoDays = (n) => (n === 0 ? 'hoje' : n === 1 ? 'ontem' : 'há ' + n + ' dias');
+
 export function rhythmLine(c) {
+  if (c.booked && (c.overdue || c.badge === 'Sumida' || (c.back && c.back.due <= today()))) return 'Já tem horário marcado: ' + dayWord(c.booked) + '.';
+  if (c.backNow && c.badge !== 'Sumida') return 'Hora de voltar para ' + c.back.service.toLowerCase() + ': fez ' + c.back.did.toLowerCase() + ' ' + agoDays(c.back.days) + '.';
   if (c.none) return 'Ainda sem atendimento registrado. O ritmo aparece depois das primeiras visitas.';
   if (c.badge === 'Sumida') return 'Faz ' + c.days + ' dias que não vem. Vale mandar uma mensagem.';
   if (c.badge === 'Voltou' && c.due) return 'Voltou depois de ' + c.gaps[c.backIdx] + ' dias sem vir. Vale chamar de novo por volta de ' + ddmm(c.due) + '.';
+  if (c.every === null && c.back) return 'Deve voltar para ' + c.back.service.toLowerCase() + ' por volta de ' + ddmm(c.back.due) + '.';
   if (c.every === null) return (c.days === 0 ? 'Primeira visita hoje.' : 'Última visita há ' + c.days + ' dias.') + ' O ritmo aparece depois da 2ª visita.';
   if (c.overdue) return 'Passou ' + (c.days - c.every) + ' dias do tempo que ela costuma voltar.';
   return 'Dentro do ritmo: deve voltar por volta de ' + ddmm(c.due) + '.';
@@ -272,7 +307,7 @@ export const MSGS = {
   resched: { group: 'Agenda', title: 'Aviso de remarcação', fields: AG, text: 'Oi, [nome]! Seu horário de [serviço] foi remarcado para [dia] às [horário]. Combinado?' },
   lead: { group: 'Leads', title: 'Retorno de lead', fields: ['nome', 'interesse'], text: 'Oi, [nome]! Obrigada pelo contato. Sobre [interesse], tenho horários livres esta semana. Qual dia fica melhor para você?' },
   bday: { group: 'Clientes', title: 'Aniversário', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Vi que seu aniversário está chegando. Parabéns adiantado! Separei um mimo para você no próximo horário. Quer agendar?' },
-  due: { group: 'Clientes', title: 'Hora de voltar', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Já está na hora de fazer [serviço] de novo. Tenho horários esta semana, quer que eu reserve um para você?' },
+  due: { group: 'Clientes', title: 'Hora de voltar', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Já está na hora de fazer [serviço]. Tenho horários esta semana, quer que eu reserve um para você?' },
   missing: { group: 'Clientes', title: 'Cliente sumida', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Faz um tempinho que você não aparece, estou com saudade! Tenho horários livres esta semana. Quer que eu reserve um para você?' },
   back: { group: 'Clientes', title: 'Cliente que voltou', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Que bom que você voltou! Já quer deixar seu próximo horário marcado? Assim não fica muito tempo sem cuidar das unhas.' },
   generic: { group: 'Clientes', title: 'Chamar cliente (outras)', fields: ['nome', 'serviço'], text: 'Oi, [nome]! Tudo bem? Quer que eu já reserve seu próximo horário?' },
@@ -312,10 +347,11 @@ export const presenceText = (settings, vals) => msgText(settings, 'presence', { 
 export function clientMessage(c, settings) {
   const pick = c.bdIn <= 6 ? ['Mandar parabéns', 'bday', 'Aniversário']
     : c.badge === 'Sumida' ? ['Mensagem "faz tempo que não vem"', 'missing', 'Cliente sumida']
+    : c.backNow ? ['Chamar para voltar', 'due', 'Hora de voltar']
     : c.badge === 'Voltou' ? ['Garantir o próximo horário', 'back', 'Cliente que voltou']
     : c.overdue ? ['Chamar para voltar', 'due', 'Hora de voltar']
     : ['Chamar no WhatsApp', 'generic', 'Mensagem'];
-  return [pick[0], msgText(settings, pick[1], personVals(c.name, c.fav)), pick[2], pick[1]];
+  return [pick[0], msgText(settings, pick[1], personVals(c.name, pick[1] === 'due' && c.backNow ? c.back.service : c.fav)), pick[2], pick[1]];
 }
 
 // ---------- vários aparelhos ----------

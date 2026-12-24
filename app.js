@@ -4,7 +4,7 @@ import {
   WDS, WDL, MONTHS, METHODS, ORIGINS, STAGES, BADGES, GASTO_CATS, MSGS, FIELDS, SAMPLE, presenceText, GROUP_KEY,
   uid, pd, iso, today, addD, diffD, ddmm, dm, dayLabel, longToday, toMin, first, initials, norm,
   money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, bdayOk, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
-  clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn, moneyIn, sumIn,
+  clientProfiles, backDays, backTarget, agoDays, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn, moneyIn, sumIn,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
@@ -424,7 +424,7 @@ function Inicio(ctx) {
   const leadsToday = data.leads.filter((l) => l.stage === 0 && l.ret && l.ret <= T).sort((a, b) => (a.ret < b.ret ? -1 : a.ret > b.ret ? 1 : 0));
   const noDate = data.leads.filter((l) => l.stage === 0 && !l.ret).length;
   const bdays = profiles.filter((c) => c.bdIn <= 6).sort((a, b) => a.bdIn - b.bdIn);
-  const callNow = profiles.filter((c) => c.overdue || (c.badge === 'Sumida' && c.days <= 120)).sort((a, b) => (b.days - (b.every || 30)) - (a.days - (a.every || 30)));
+  const callNow = profiles.filter((c) => c.toCall).sort((a, b) => b.lateBy - a.lateBy);
   // dinheiro do mês
   const month = T.slice(0, 7);
   const received = sumIn(moneyIn(data, (d) => d.slice(0, 7) === month));
@@ -438,7 +438,7 @@ function Inicio(ctx) {
 
   const callBtn = ([kind, c]) => kind === 'bday'
     ? html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key: 'bday', title: 'Aniversário', to: c.name, phone: c.phone, make: (cfg) => msgText(cfg, 'bday', personVals(c.name, c.fav)) })}>Parabéns</button>`
-    : (() => { const [, , title, key] = clientMessage(c, data.settings); return html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}>Chamar</button>`; })();
+    : (() => { const [, , title, key] = clientMessage(c, data.settings); return html`<button class="btn small outline-green" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1], onSent: () => markCalled(ctx, c.id) })}>Chamar</button>`; })();
 
   return html`
     <section class="card">
@@ -472,11 +472,11 @@ function Inicio(ctx) {
     </section>
 
     ${toCall.length ? html`<section class="card">
-      <button class="row between baseline head-tap" onClick=${() => go('clientes')}><div class="col left"><h2>Clientes para chamar</h2><span class="muted small">Aniversários da semana e quem passou do tempo de voltar</span></div><span class="muted small">${toCall.length} ›</span></button>
+      <button class="row between baseline head-tap" onClick=${() => go('clientes')}><div class="col left"><h2>Clientes para chamar</h2><span class="muted small">Aniversários da semana e quem está na hora de voltar</span></div><span class="muted small">${toCall.length} ›</span></button>
       ${toCall.slice(0, 5).map((it) => { const [kind, c] = it; return html`<div class="line">
         <div class="grow col">${kind === 'bday'
           ? html`<strong>${c.name}</strong><span class="muted small">🎂 Aniversário ${c.bdIn === 0 ? 'hoje' : c.bdIn === 1 ? 'amanhã' : 'dia ' + c.bday}${c.fav ? ' · gosta de ' + c.fav.toLowerCase() : ''}</span>`
-          : html`<span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : ''}${lastShort(c)}</span>`}</div>
+          : html`<span class="row gap6"><strong>${c.name}</strong><${Badge} name=${c.badge} /></span><span class="muted small">${c.backNow && c.badge !== 'Sumida' ? html`<span class="amber">Hora de ${c.back.service.toLowerCase()}</span> · ${c.back.did !== c.back.service ? 'fez ' + c.back.did.toLowerCase() + ' ' : 'fez '}${agoDays(c.back.days)}` : (c.every ? 'Costuma vir a cada ' + c.every + ' dias · ' : '') + lastShort(c)}</span>`}</div>
         ${callBtn(it)}
       </div>`; })}
       ${toCall.length > 5 ? html`<button class="link self-start" onClick=${() => go('clientes')}>Ver mais ${toCall.length - 5}</button>` : null}
@@ -546,6 +546,9 @@ function PickPaySheet({ data, open, close, go }) {
       </button>`)}</div>`}
   </${Sheet}>`;
 }
+
+// Abriu a mensagem para a cliente: ela sai de "Clientes para chamar" por 7 dias
+const markCalled = (ctx, id) => ctx.update((n) => { const x = n.clients.find((y) => y.id === id); if (x) x.called = today(); });
 
 function leadMsgSheet(ctx, l) {
   const ig = l.origin === 'Instagram' && l.handle && !l.phone;
@@ -1344,16 +1347,16 @@ function FiltersSheet({ s, close, open }) {
   </${Sheet}>`;
 }
 
-function ClientSheet({ data, profiles, s, open, close }) {
+function ClientSheet({ data, profiles, s, open, close, update }) {
   const c = profiles.find((x) => x.id === s.id);
   if (!c) return null;
   const [label, text, title, key] = clientMessage(c, data.settings);
-  const overdue = c.overdue || c.badge === 'Sumida';
+  const overdue = !c.booked && (c.overdue || c.backNow || c.badge === 'Sumida');
   return html`<${Sheet} title=${c.name} onClose=${close}>
     <div class="row gap6 wrap"><${Badge} name=${c.badge} />${c.phone ? html`<span class="muted small">${c.phone}</span>` : null}${c.handle ? html`<span class="muted small">${c.handle}</span>` : null}</div>
     <div class="rhythm" style=${{ background: overdue ? '#FDF0DC' : '#E3F4EA', color: overdue ? '#8A5300' : '#0F6B3A' }}>${rhythmLine(c)}</div>
     <div class="row gap wrap">
-      <button class="btn small wa" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
+      <button class="btn small wa" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1], onSent: () => markCalled({ update }, c.id) })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
       <button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'c:' + c.id })}>Agendar</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'clientForm', id: c.id })}>Editar</button>
     </div>
@@ -1361,7 +1364,9 @@ function ClientSheet({ data, profiles, s, open, close }) {
       <dl class="facts">
         <dt>Serviço favorito</dt><dd>${c.fav || 'a definir'}</dd>
         <dt>Costuma voltar</dt><dd>${c.every ? 'a cada ' + c.every + ' dias' : 'ainda sem ritmo'}</dd>
-        <dt>Próxima volta prevista</dt><dd>${c.due ? ddmm(c.due) : '—'}</dd>
+        ${c.due || !c.back ? html`<dt>Próxima volta prevista</dt><dd>${c.due ? ddmm(c.due) : '—'}</dd>` : null}
+        ${c.back ? html`<dt>Hora de ${c.back.service.toLowerCase()}</dt><dd>${ddmm(c.back.due)}</dd>` : null}
+        ${c.called ? html`<dt>Última vez que você chamou</dt><dd>${ddmm(c.called)}</dd>` : null}
         <dt>Forma de pagamento</dt><dd>${c.method || '—'}</dd>
         <dt>Visitas</dt><dd>${c.visits}</dd>
         ${(() => { const cs = (data.cancels || []).filter((x) => x.clientId === c.id); const d = cs.filter((x) => x.reason === 'desmarcou').length, f = cs.filter((x) => x.reason === 'faltou').length; return cs.length ? html`<dt>Desmarcou / faltou</dt><dd>${d} desmarcou · ${f} faltou</dd>` : null; })()}
@@ -1698,11 +1703,11 @@ function GastoForm({ data, s, close, update, toast }) {
 function Servicos({ data, update, open }) {
   useEffect(() => { if (!data.settings.servicesChecked) update((n) => { n.settings.servicesChecked = true; }); }, []);
   return html`
-    <p class="muted small">A agenda usa a duração para mostrar só horários livres, e o caixa usa o preço. Toque num serviço para mudar.</p>
+    <p class="muted small">A agenda usa a duração para mostrar só horários livres, e o caixa usa o preço. Quando chega a hora de a cliente voltar, ela aparece no Início em Clientes para chamar. Toque num serviço para mudar.</p>
     <section class="card">
       ${data.services.length === 0 ? html`<p class="muted small">Nenhum serviço cadastrado.</p>` : null}
       ${data.services.map((x) => html`<button class="line plain" key=${x.id} onClick=${() => open({ type: 'svc', id: x.id })}>
-        <span class="grow col left"><strong>${x.name}</strong><span class="muted small">${x.dur} min</span></span>
+        <span class="grow col left"><strong>${x.name}</strong><span class="muted small">${x.dur} min · ${backDays(x) ? 'volta em ' + backDays(x) + ' dias' : 'sem lembrete de retorno'}</span></span>
         <strong>${money(x.price)}</strong>
       </button>`)}
     </section>
@@ -1711,14 +1716,14 @@ function Servicos({ data, update, open }) {
 
 function ServiceForm({ data, s, close, update, toast }) {
   const x = s.id ? data.services.find((v) => v.id === s.id) : null;
-  const [f, setF] = useState(() => x ? { name: x.name, price: fmt2(x.price), dur: String(x.dur) } : { name: '', price: '', dur: '60' });
+  const [f, setF] = useState(() => x ? { name: x.name, price: fmt2(x.price), dur: String(x.dur), back: String(backDays(x) || ''), backTo: backTarget(data.services, x).id } : { name: '', price: '', dur: '60', back: '', backTo: '' });
   const [ask, setAsk] = useState(false);
   const set = (p) => setF((v) => ({ ...v, ...p }));
   const save = (e) => {
     e.preventDefault();
     const dur = parseInt(f.dur, 10);
     if (!(dur > 0)) { toast('Coloque quantos minutos o serviço leva.'); return; }
-    const v = { name: f.name.trim() || 'Serviço sem nome', price: num(f.price), dur };
+    const v = { name: f.name.trim() || 'Serviço sem nome', price: num(f.price), dur, back: parseInt(f.back, 10) || 0, backTo: f.backTo && (!x || f.backTo !== x.id) ? f.backTo : '' };
     update((n) => {
       if (x) {
         const i = n.services.findIndex((y) => y.id === x.id);
@@ -1742,6 +1747,17 @@ function ServiceForm({ data, s, close, update, toast }) {
         <${Field} label="Duração (min)"><input inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="60" value=${f.dur} onInput=${(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 3); e.target.value = d; set({ dur: d }); }} /></${Field}>
       </div>
       <div class="pills">${[30, 45, 60, 90, 120].map((m) => html`<button type="button" key=${m} class=${'pill small' + (f.dur === String(m) ? ' on' : '')} onClick=${() => set({ dur: String(m) })}>${m < 60 ? m + ' min' : (m / 60 | 0) + 'h' + (m % 60 ? m % 60 : '')}</button>`)}</div>
+      <div class="section"><h3>Lembrete de retorno</h3>
+        <span class="muted small">Depois de quantos dias a cliente deve voltar? Quando chegar a hora, ela aparece no Início com a mensagem pronta.</span>
+        <div class="pills">${[['', 'Não lembrar'], ['7', '7 dias'], ['15', '15 dias'], ['21', '21 dias'], ['30', '30 dias']].map(([v, l]) => html`<${Pill} small key=${v} on=${f.back === v} onClick=${() => set({ back: v })}>${l}</${Pill}>`)}</div>
+        <div class="grid2">
+          <${Field} label="Outro prazo (dias)"><input inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="sem lembrete" value=${f.back} onInput=${(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 3).replace(/^0+/, ''); e.target.value = d; set({ back: d }); }} /></${Field}>
+          ${f.back ? html`<${Field} label="Volta para fazer"><select value=${f.backTo || (x ? x.id : '')} onChange=${(e) => set({ backTo: e.target.value })}>
+            ${x ? null : html`<option value="">Este serviço</option>`}
+            ${data.services.map((y) => html`<option value=${y.id}>${x && y.id === x.id ? 'Este serviço' : y.name}</option>`)}
+          </select></${Field}>` : null}
+        </div>
+      </div>
       <button class="btn primary">Salvar</button>
       ${x ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir serviço</button>` : html`<div class="card tint"><strong>Excluir ${x.name}?</strong><span class="small">Os atendimentos que já usaram este serviço continuam no caixa.</span><div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.services = n.services.filter((y) => y.id !== x.id); }); toast('Serviço excluído.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>

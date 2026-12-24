@@ -169,7 +169,7 @@ a { color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field-label { font-size: 13px; font-weight: 600; color: #4A4247; }
 .field-hint { font-size: 12px; color: var(--muted); }
-.field input, .field textarea, textarea.msg { width: 100%; min-height: 48px; border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; background: var(--surf); }
+.field input, .field select, .field textarea, textarea.msg { width: 100%; min-height: 48px; border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; background: var(--surf); }
 .field input[type=date], .field input[type=time] { -webkit-appearance: none; appearance: none; text-align: left; }
 .field textarea, textarea.msg { resize: vertical; line-height: 1.4; }
 input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
