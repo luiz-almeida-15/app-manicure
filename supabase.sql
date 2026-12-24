@@ -47,3 +47,40 @@ $$;
 
 revoke all on function public.delete_my_account() from public, anon;
 grant execute on function public.delete_my_account() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Fotos dos trabalhos (pode rodar de novo sem problema)
+-- ---------------------------------------------------------------------
+
+-- Espaço privado para as fotos. Cada foto chega comprimida pelo app (até uns 160 KB); acima de 500 KB é recusada.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('fotos', 'fotos', false, 500 * 1024, array['image/jpeg'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+-- Quantas fotos a conta já tem (o plano grátis dá 1 GB para todas as manicures juntas).
+create or replace function public.minhas_fotos()
+returns bigint
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select count(*) from storage.objects
+  where bucket_id = 'fotos' and name like auth.uid()::text || '/%';
+$$;
+
+revoke all on function public.minhas_fotos() from public, anon;
+grant execute on function public.minhas_fotos() to authenticated;
+
+-- Cada manicure só mexe na própria pasta (fotos/<id dela>/...), com no máximo 1000 fotos.
+-- Para mudar o limite, troque aqui e em MAX_FOTOS (fotos.js).
+drop policy if exists "fotos: dona ve" on storage.objects;
+drop policy if exists "fotos: dona envia" on storage.objects;
+drop policy if exists "fotos: dona apaga" on storage.objects;
+
+create policy "fotos: dona ve" on storage.objects for select to authenticated
+  using (bucket_id = 'fotos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "fotos: dona envia" on storage.objects for insert to authenticated
+  with check (bucket_id = 'fotos' and (storage.foldername(name))[1] = (select auth.uid())::text and public.minhas_fotos() < 1000);
+create policy "fotos: dona apaga" on storage.objects for delete to authenticated
+  using (bucket_id = 'fotos' and (storage.foldername(name))[1] = (select auth.uid())::text);

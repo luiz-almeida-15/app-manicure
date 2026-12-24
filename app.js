@@ -7,6 +7,7 @@ import {
   clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn, moneyIn, sumIn,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData
 } from './lib.js';
+import * as F from './fotos.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 
 const ACCENT = '#B23A64';
@@ -38,6 +39,7 @@ const P = {
   tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM8 7.5h.01',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   user: 'M12 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8zM4 21c0-4 3.5-6 8-6s8 2 8 6',
+  camera: 'M4 7h3.5l1.5-3h6l1.5 3H20a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM12 9.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7z',
   phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2'
 };
 const Icon = ({ d, size = 18, sw = 2 }) => html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=${sw} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${d} /></svg>`;
@@ -293,7 +295,7 @@ function Root() {
   if (phase === 'boot' || phase === 'loading') return html`<div class="center muted">Carregando…</div>`;
   if (phase === 'recovery') return html`<${NewPassword} onDone=${() => start(S.currentUser())} />`;
   if (phase === 'login' || !data) return html`<${Login} notice=${notice} onIn=${(u, name) => start(u, name)} />`;
-  return html`<${Main} user=${user} data=${data} setData=${setData} onSignOut=${async () => { await S.signOut(); setData(null); setUser(null); setPhase('login'); }} onDeleted=${() => { setData(null); setUser(null); setNotice('Sua conta e todos os dados foram apagados.'); setPhase('login'); }} />`;
+  return html`<${Main} user=${user} data=${data} setData=${setData} onSignOut=${async () => { await S.signOut(); await F.forget(user.id); setData(null); setUser(null); setPhase('login'); }} onDeleted=${() => { setData(null); setUser(null); setNotice('Sua conta e todos os dados foram apagados.'); setPhase('login'); }} />`;
 }
 
 function Main({ user, data, setData, onSignOut, onDeleted }) {
@@ -323,6 +325,8 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
     return () => clearInterval(i);
   }, []);
 
+  useEffect(() => { F.tidy(user.id, data.photos || []).then(F.sync); }, []);
+
   const update = (fn) => setData((d) => { const n = structuredClone(d); fn(n); stampChanges(d, n); S.save(user.id, n); return n; });
   const toast = (t) => { setToast(t); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(null), 3500); };
   const open = (s) => setSheet(s);
@@ -331,6 +335,27 @@ function Main({ user, data, setData, onSignOut, onDeleted }) {
   const profiles = useMemo(() => clientProfiles(data), [data]);
 
   const ctx = { data, update, open, close, toast, go, profiles, day, setDay, user, sync, onSignOut, onDeleted, screen, hint, finMonth, setFinMonth };
+
+  // Fotos dos trabalhos: comprime, guarda no aparelho, anota na ficha e sobe para a nuvem
+  ctx.addPhotos = async (files, clientId, apptId) => {
+    const room = F.MAX_FOTOS - (data.photos || []).length;
+    if (room <= 0) { toast('Você chegou a ' + F.MAX_FOTOS + ' fotos. Apague algumas antigas para guardar novas.'); return; }
+    const list = [...files].slice(0, room);
+    const a = apptId ? data.appts.find((x) => x.id === apptId) : visitsOf(data, clientId)[0];
+    let ok = 0, err = '';
+    toast(list.length > 1 ? 'Preparando ' + list.length + ' fotos…' : 'Preparando a foto…');
+    for (const file of list) {
+      const id = uid();
+      try { await F.add(user.id, id, file); } catch (e) { err = e.message; continue; }
+      update((n) => { n.photos = n.photos || []; n.photos.push({ id, clientId, apptId: a ? a.id : null, day: a ? a.day : today(), at: new Date().toISOString() }); });
+      ok++;
+    }
+    F.sync();
+    const saved = ok ? (ok > 1 ? ok + ' fotos guardadas' : 'Foto guardada') + (a ? ' no atendimento de ' + ddmm(a.day) + '.' : ' na ficha.') : '';
+    const over = files.length > list.length ? ' O limite é de ' + F.MAX_FOTOS + ' fotos.' : '';
+    toast(saved + (err ? (saved ? ' ' : '') + err : '') + over);
+  };
+  ctx.removePhotos = (ids) => { update((n) => { n.photos = (n.photos || []).filter((p) => !ids.includes(p.id)); }); F.remove(user.id, ids); };
 
   // Converte lead em cliente (sem duplicar)
   ctx.leadToClient = (n, leadId) => {
@@ -403,7 +428,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, deposit: DepositSheet, cancelView: CancelSheet, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet, foto: FotoSheet, fotos: FotosSheet
   };
   const C = M[sheet.type];
   return C ? html`<${C} ...${ctx} s=${sheet} />` : null;
@@ -657,7 +682,7 @@ function DepositSheet({ data, s, close, update, toast }) {
   </${Sheet}>`;
 }
 
-function ApptMenu({ data, s, open, close, update, toast }) {
+function ApptMenu({ data, s, open, close, update, toast, addPhotos }) {
   const [ask, setAsk] = useState(false);
   const [keepDep, setKeepDep] = useState(true); // sinal já pago: ficou com ele (entra no Recebido) ou devolveu
   const a = data.appts.find((x) => x.id === s.id);
@@ -696,6 +721,7 @@ function ApptMenu({ data, s, open, close, update, toast }) {
       ${!a.paid ? html`<button class="btn ghost" onClick=${() => open({ type: 'resched', id: a.id })}>Remarcar</button>` : null}
       ${a.paid && !a.past ? html`<button class="btn ghost" onClick=${undoPay}>Desfazer pagamento</button>` : null}
       ${!a.paid && a.deposit ? html`<button class="btn ghost" onClick=${() => { update((n) => { const x = n.appts.find((y) => y.id === a.id); delete x.deposit; }); toast('Sinal desmarcado.'); close(); }}>Desfazer "sinal recebido"</button>` : null}
+      ${a.clientId && a.day <= today() ? html`<${PhotoInput} class="btn ghost" onPick=${async (files) => { await addPhotos(files, a.clientId, a.id); open({ type: 'client', id: a.clientId }); }}><${Icon} d=${P.camera} /> Foto do trabalho</${PhotoInput}>` : null}
       ${a.clientId ? html`<button class="btn ghost" onClick=${() => open({ type: 'client', id: a.clientId })}>Ver ficha da cliente</button>` : null}
       ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>${a.paid ? (a.past ? 'Apagar este lançamento' : 'Apagar atendimento') : 'Cancelar horário'}</button>`
         : a.paid ? html`<div class="card tint"><strong>Apagar este atendimento?</strong><span class="small">Ele sai do caixa, da ficha e da agenda. Não dá para desfazer.</span><div class="row gap"><button class="btn small danger" onClick=${() => cancel('')}>Sim, apagar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`
@@ -1344,11 +1370,113 @@ function FiltersSheet({ s, close, open }) {
   </${Sheet}>`;
 }
 
-function ClientSheet({ data, profiles, s, open, close }) {
+// Atendimentos da cliente até hoje, do mais novo para o mais antigo (para dizer de qual é cada foto)
+const visitsOf = (data, clientId) => data.appts.filter((a) => a.clientId === clientId && a.day <= today()).sort((a, b) => (a.day + a.time < b.day + b.time ? 1 : -1));
+const photosOf = (data, clientId) => {
+  const day = (p) => { const a = p.apptId && data.appts.find((x) => x.id === p.apptId); return a ? a.day : p.day; };
+  return (data.photos || []).filter((p) => p.clientId === clientId).map((p) => ({ ...p, day: day(p) })).sort((p, q) => (p.day + p.at < q.day + q.at ? 1 : -1));
+};
+const photoLabel = (data, p) => { const a = p.apptId && data.appts.find((x) => x.id === p.apptId); return a ? (a.services || []).join(' + ') : 'Sem atendimento marcado'; };
+
+// Botão que abre a câmera ou a galeria do celular
+function PhotoInput({ onPick, children, class: cls }) {
+  return html`<label class=${cls + ' photo-input'}>${children}<input type="file" accept="image/*" multiple onChange=${(e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) onPick(f); }} /></label>`;
+}
+
+// Uma foto: só carrega quando aparece na tela
+function Foto({ id, user, alt }) {
+  const [v, setV] = useState(() => F.opened(id));
+  const [err, setErr] = useState('');
+  const box = useRef(null);
+  useEffect(() => {
+    if (v) return undefined;
+    let live = true;
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      F.load(user.id, id).then((x) => { if (live) setV(x); }, (e) => { if (live) setErr(e.name === 'TypeError' || !navigator.onLine ? 'Sem internet' : e.message); });
+    });
+    io.observe(box.current);
+    return () => { live = false; io.disconnect(); };
+  }, []);
+  return html`<span class="foto" ref=${box}>${v ? html`<img src=${v.url} alt=${alt} />` : html`<span class="muted tiny center-t">${err || 'Abrindo…'}</span>`}</span>`;
+}
+
+function usePhotoStatus() {
+  const [st, setSt] = useState(F.getStatus);
+  useEffect(() => F.onStatus(setSt), []);
+  return st;
+}
+function PhotoStatus({ list }) {
+  const st = usePhotoStatus();
+  const n = list.filter((p) => st.waiting.has(p.id)).length;
+  if (!n) return null;
+  const what = n > 1 ? n + ' fotos estão' : '1 foto está';
+  const txt = !st.problem ? (n > 1 ? 'Subindo ' + n + ' fotos…' : 'Subindo a foto…')
+    : st.problem === 'offline' ? what + ' só neste aparelho. O envio acontece sozinho quando a internet voltar.'
+    : what + ' só neste aparelho: a nuvem não aceitou agora. O app tenta de novo sozinho.';
+  return html`<span class=${'small ' + (st.problem ? 'amber' : 'muted')}>${txt}</span>`;
+}
+const PhotoTile = ({ p, data, user, onClick, caption }) => html`<button type="button" class="foto-tile" aria-label=${'Abrir foto de ' + ddmm(p.day)} onClick=${onClick}><${Foto} id=${p.id} user=${user} alt=${photoLabel(data, p)} />${caption ? html`<span class="tiny muted">${caption}</span>` : null}</button>`;
+
+// Todas as fotos da cliente, separadas por atendimento
+function FotosSheet({ data, s, open, close, user, addPhotos }) {
+  const c = data.clients.find((x) => x.id === s.id);
+  if (!c) return null;
+  const list = photosOf(data, c.id);
+  const groups = [];
+  list.forEach((p) => { const k = p.apptId || p.day; const g = groups.find((x) => x.k === k); if (g) g.items.push(p); else groups.push({ k, items: [p] }); });
+  return html`<${Sheet} title=${'Fotos · ' + c.name} onClose=${() => open({ type: 'client', id: c.id })} footer=${html`<${PhotoInput} class="btn primary" onPick=${(f) => addPhotos(f, c.id)}><${Icon} d=${P.camera} /> Adicionar foto</${PhotoInput}>`}>
+    <${PhotoStatus} list=${list} />
+    ${!list.length ? html`<p class="empty">Nenhuma foto ainda.</p>` : null}
+    ${groups.map((g) => html`<div class="section" key=${g.k}><div class="col"><strong>${dayLabel(g.items[0].day)}/${g.items[0].day.slice(0, 4)}</strong><span class="muted small">${photoLabel(data, g.items[0])}</span></div>
+      <div class="foto-grid">${g.items.map((p) => html`<${PhotoTile} key=${p.id} p=${p} data=${data} user=${user} onClick=${() => open({ type: 'foto', id: p.id, back: { type: 'fotos', id: c.id } })} />`)}</div></div>`)}
+  </${Sheet}>`;
+}
+
+// Foto aberta: passar para a próxima, dizer de qual atendimento é, compartilhar e apagar
+function FotoSheet({ data, s, open, update, user, toast, removePhotos }) {
+  const [ask, setAsk] = useState(false);
+  const p0 = (data.photos || []).find((x) => x.id === s.id);
+  const back = () => open(s.back);
+  if (!p0) return null;
+  const list = photosOf(data, p0.clientId);
+  const i = list.findIndex((x) => x.id === p0.id);
+  const p = list[i];
+  const c = data.clients.find((x) => x.id === p.clientId);
+  const visits = visitsOf(data, p.clientId);
+  const move = (k) => { setAsk(false); open({ ...s, id: list[i + k].id }); };
+  const share = async () => {
+    const v = F.opened(p.id);
+    if (!v) { toast('Espere a foto abrir para compartilhar.'); return; }
+    const file = new File([v.blob], 'trabalho-' + p.day + '.jpg', { type: 'image/jpeg' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Não deu para compartilhar agora.'); }
+    } else { const a = document.createElement('a'); a.href = v.url; a.download = file.name; a.click(); }
+  };
+  const setVisit = (id) => update((n) => { const x = n.photos.find((y) => y.id === p.id); const a = n.appts.find((y) => y.id === id); if (x) { x.apptId = a ? a.id : null; if (a) x.day = a.day; } });
+  return html`<${Sheet} title=${c ? c.name : 'Foto'} onClose=${back}>
+    <div class="foto-big"><${Foto} key=${p.id} id=${p.id} user=${user} alt=${photoLabel(data, p)} /></div>
+    ${list.length > 1 ? html`<div class="row between"><button class="icon-btn boxed" aria-label="Foto mais nova" disabled=${i === 0} onClick=${() => move(-1)}><${Icon} d=${P.left} /></button><span class="muted small">${i + 1} de ${list.length}</span><button class="icon-btn boxed" aria-label="Foto mais antiga" disabled=${i === list.length - 1} onClick=${() => move(1)}><${Icon} d=${P.right} /></button></div>` : null}
+    <${PhotoStatus} list=${[p]} />
+    <${Field} label="De qual atendimento é"><select class="foto-visit" value=${visits.some((a) => a.id === p.apptId) ? p.apptId : ''} onChange=${(e) => setVisit(e.target.value)}>
+      <option value="">Nenhum (foto de ${ddmm(p.day)})</option>
+      ${visits.map((a) => html`<option value=${a.id}>${ddmm(a.day)}/${a.day.slice(2, 4)} · ${(a.services || []).join(' + ')}</option>`)}
+    </select></${Field}>
+    <div class="stack">
+      <button class="btn ghost" onClick=${share}><${Icon} d=${P.share} /> Compartilhar</button>
+      ${!ask ? html`<button class="btn danger-ghost" onClick=${() => setAsk(true)}>Apagar foto</button>`
+        : html`<div class="card tint"><strong>Apagar esta foto?</strong><span class="small">Ela some de todos os aparelhos. Não dá para desfazer.</span><div class="row gap"><button class="btn small danger" onClick=${() => { removePhotos([p.id]); toast('Foto apagada.'); back(); }}>Sim, apagar</button><button class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`}
+    </div>
+  </${Sheet}>`;
+}
+
+function ClientSheet({ data, profiles, s, open, close, user, addPhotos }) {
   const c = profiles.find((x) => x.id === s.id);
   if (!c) return null;
   const [label, text, title, key] = clientMessage(c, data.settings);
   const overdue = c.overdue || c.badge === 'Sumida';
+  const photos = photosOf(data, c.id);
   return html`<${Sheet} title=${c.name} onClose=${close}>
     <div class="row gap6 wrap"><${Badge} name=${c.badge} />${c.phone ? html`<span class="muted small">${c.phone}</span>` : null}${c.handle ? html`<span class="muted small">${c.handle}</span>` : null}</div>
     <div class="rhythm" style=${{ background: overdue ? '#FDF0DC' : '#E3F4EA', color: overdue ? '#8A5300' : '#0F6B3A' }}>${rhythmLine(c)}</div>
@@ -1356,6 +1484,13 @@ function ClientSheet({ data, profiles, s, open, close }) {
       <button class="btn small wa" onClick=${() => open({ type: 'msg', key, title, to: c.name, phone: c.phone, make: (cfg) => clientMessage(c, cfg)[1] })}><${Icon} d=${P.wa} size=${16} /> ${label}</button>
       <button class="btn small primary" onClick=${() => open({ type: 'newAppt', person: 'c:' + c.id })}>Agendar</button>
       <button class="btn small ghost" onClick=${() => open({ type: 'clientForm', id: c.id })}>Editar</button>
+    </div>
+    <div class="section"><div class="row between"><h3>Fotos dos trabalhos</h3>${photos.length > 1 ? html`<button class="link small" onClick=${() => open({ type: 'fotos', id: c.id })}>Ver todas (${photos.length})</button>` : null}</div>
+      <div class="foto-strip">
+        <${PhotoInput} class="foto-add" onPick=${(f) => addPhotos(f, c.id)}><${Icon} d=${P.camera} size=${22} /><span class="small">Adicionar</span></${PhotoInput}>
+        ${photos.slice(0, 10).map((p) => html`<${PhotoTile} key=${p.id} p=${p} data=${data} user=${user} caption=${ddmm(p.day)} onClick=${() => open({ type: 'foto', id: p.id, back: { type: 'client', id: c.id } })} />`)}
+      </div>
+      <${PhotoStatus} list=${photos} />
     </div>
     <div class="section"><h3>Perfil automático</h3>
       <dl class="facts">
@@ -1378,7 +1513,7 @@ function ClientSheet({ data, profiles, s, open, close }) {
       </dl>
     </div>
     <div class="section"><h3>Histórico</h3>
-      ${c.history.length === 0 ? html`<p class="muted small">Nenhum atendimento pago ainda.</p>` : c.history.map((h) => html`<div class="line"><span class="muted small w48">${ddmm(h.date)}</span><span class="grow small">${h.service}</span><strong class="small">${h.before ? '' : money(h.price)}</strong></div>`)}
+      ${c.history.length === 0 ? html`<p class="muted small">Nenhum atendimento pago ainda.</p>` : c.history.map((h) => html`<div class="line"><span class="muted small w48">${ddmm(h.date)}</span><span class="grow small">${h.service}</span>${(() => { const ps = h.id ? photos.filter((p) => p.apptId === h.id) : []; return ps.length ? html`<button class="foto-count small" aria-label=${'Ver fotos de ' + ddmm(h.date)} onClick=${() => open({ type: 'foto', id: ps[0].id, back: { type: 'client', id: c.id } })}><${Icon} d=${P.camera} size=${16} /> ${ps.length}</button>` : null; })()}<strong class="small">${h.before ? '' : money(h.price)}</strong></div>`)}
     </div>
     ${(() => { const cs = (data.cancels || []).filter((x) => x.clientId === c.id).sort((p, q) => (p.day < q.day ? 1 : -1)); return cs.length ? html`<div class="section"><h3>Desmarcou ou faltou</h3>
       ${cs.map((x) => html`<button class="line plain" key=${x.id} onClick=${() => open({ type: 'cancelView', id: x.id, back: { type: 'client', id: c.id } })}><span class="muted small w48">${ddmm(x.day)}</span><span class="grow small left">${x.reason === 'faltou' ? 'Faltou' : 'Desmarcou'}${(x.services || []).length ? ' · ' + x.services.join(' + ') : ''}</span><span class="small muted">${x.deposit ? (x.kept > 0 ? 'ficou com o sinal' : 'sinal devolvido') : ''}</span></button>`)}
@@ -1386,7 +1521,7 @@ function ClientSheet({ data, profiles, s, open, close }) {
   </${Sheet}>`;
 }
 
-function ClientForm({ data, s, close, update, toast, open }) {
+function ClientForm({ data, s, close, update, toast, open, removePhotos }) {
   const c = s.id ? data.clients.find((x) => x.id === s.id) : null;
   const [f, setF] = useState(() => c ? { refs: 0, ...c } : { name: '', phone: '', handle: '', origin: 'WhatsApp', bday: '', pref: '', notes: '', refs: 0, lastVisit: '' });
   const [ask, setAsk] = useState(false);
@@ -1426,7 +1561,7 @@ function ClientForm({ data, s, close, update, toast, open }) {
       <${Field} label="Última vez que veio (antes do app)" hint="Opcional. Ajuda o app a saber quando chamar de novo."><input type="date" max=${today()} value=${f.lastVisit || ''} onInput=${(e) => set({ lastVisit: e.target.value })} /></${Field}>
       ${err ? html`<p class="error" role="alert">${err}</p>` : null}
       <button class="btn primary">Salvar</button>
-      ${c ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir cliente</button>` : html`<div class="card tint"><strong>Excluir ${c.name}?</strong>${hasAppts ? html`<span class="small">Os atendimentos dela continuam no caixa e na agenda.</span>` : null}<div class="row gap"><button type="button" class="btn small danger" onClick=${() => { update((n) => { n.clients = n.clients.filter((x) => x.id !== c.id); n.appts.forEach((a) => { if (a.clientId === c.id) { a.name = c.name; a.clientId = null; } }); }); toast('Cliente excluída.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
+      ${c ? (!ask ? html`<button type="button" class="btn danger-ghost" onClick=${() => setAsk(true)}>Excluir cliente</button>` : html`<div class="card tint"><strong>Excluir ${c.name}?</strong>${hasAppts ? html`<span class="small">Os atendimentos dela continuam no caixa e na agenda.</span>` : null}${photosOf(data, c.id).length ? html`<span class="small">As fotos dos trabalhos dela são apagadas.</span>` : null}<div class="row gap"><button type="button" class="btn small danger" onClick=${() => { const ph = photosOf(data, c.id).map((p) => p.id); if (ph.length) removePhotos(ph); update((n) => { n.clients = n.clients.filter((x) => x.id !== c.id); n.appts.forEach((a) => { if (a.clientId === c.id) { a.name = c.name; a.clientId = null; } }); }); toast('Cliente excluída.'); close(); }}>Sim, excluir</button><button type="button" class="btn small ghost" onClick=${() => setAsk(false)}>Não</button></div></div>`) : null}
     </form>
   </${Sheet}>`;
 }
@@ -1785,12 +1920,12 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDe
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
     </div>
-    ${S.CLOUD ? html`<${DeleteAccount} onDeleted=${onDeleted} />` : null}
+    ${S.CLOUD ? html`<${DeleteAccount} user=${user} onDeleted=${onDeleted} />` : null}
   </${Sheet}>`;
 }
 
 // Apagar a conta: some tudo (agenda, clientes, leads, caixa) e o e-mail fica livre
-function DeleteAccount({ onDeleted }) {
+function DeleteAccount({ user, onDeleted }) {
   const [ask, setAsk] = useState(false);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1798,12 +1933,12 @@ function DeleteAccount({ onDeleted }) {
   const ok = norm(typed).trim() === 'apagar';
   const go = async () => {
     setBusy(true); setErr('');
-    try { await S.deleteAccount(); onDeleted(); } catch (x) { setErr(x.message); setBusy(false); }
+    try { await F.removeAll(user.id); await S.deleteAccount(); await F.forget(user.id, true); onDeleted(); } catch (x) { setErr(x.message); setBusy(false); }
   };
   if (!ask) return html`<button class="link danger-link" onClick=${() => setAsk(true)}>Apagar minha conta</button>`;
   return html`<div class="card tint">
     <strong>Apagar a conta e todos os dados?</strong>
-    <span class="small">Agenda, clientes, leads, caixa e gastos somem para sempre, em todos os aparelhos. Não dá para desfazer.</span>
+    <span class="small">Agenda, clientes, fotos, leads, caixa e gastos somem para sempre, em todos os aparelhos. Não dá para desfazer.</span>
     <${Field} label='Para confirmar, digite APAGAR'><input autocapitalize="characters" value=${typed} onInput=${(e) => setTyped(e.target.value)} /></${Field}>
     ${err ? html`<p class="error" role="alert">${err}</p>` : null}
     <div class="row gap"><button type="button" class="btn small danger" disabled=${!ok || busy} onClick=${go}>${busy ? 'Apagando…' : 'Apagar para sempre'}</button><button type="button" class="btn small ghost" onClick=${() => { setAsk(false); setTyped(''); }}>Não</button></div>
