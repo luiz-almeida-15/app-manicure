@@ -176,31 +176,58 @@ export function clashOf(data, a) {
 }
 
 // ---------- lista de espera ----------
-// Cada espera: quem é (clientId, leadId ou só name/phone), services, quando pode
-// (day = um dia só; wds = dias da semana; os dois vazios = qualquer dia) e period ('' = qualquer hora).
-export const PERIODS = { manha: ['Manhã', 'de manhã', 0, 720], tarde: ['Tarde', 'à tarde', 720, 1080], noite: ['Noite', 'à noite', 1080, 1440] };
+// Cada espera: quem é (clientId, leadId ou só name/phone), services e quando pode. Três jeitos:
+//   day + from/to = um dia só; days = { 2: { from, to } } dias da semana, cada um com o seu horário; nenhum dos dois = qualquer dia, com from/to.
+// from = não chega antes disso; to = o atendimento tem que terminar até essa hora; vazio = sem limite.
+// until = último dia que ainda serve (opcional).
 export const waitDur = (data, w) => (w.services || []).reduce((t, n) => { const s = data.services.find((x) => x.name === n); return t + (s ? s.dur : 0); }, 0) || 30;
-export const waitGone = (w) => !!w.day && w.day < today();
+export const waitLast = (w) => w.day || w.until || ''; // depois desse dia não adianta mais chamar
+export const waitGone = (w) => !!waitLast(w) && waitLast(w) < today();
+const weekdays = (w) => Object.keys(w.days || {}).sort();
+export const hoursText = (h) => (h.from && h.to ? 'das ' + h.from + ' às ' + h.to : h.from ? 'a partir das ' + h.from : h.to ? 'até as ' + h.to : '');
 export function waitWhen(w) {
-  const d = w.day ? dayWord(w.day) : (w.wds || []).length ? w.wds.slice().sort().map((i) => WDL[i]).join(', ').replace(/, ([^,]*)$/, ' e $1') : 'qualquer dia';
-  return d + (PERIODS[w.period] ? ', ' + PERIODS[w.period][1] : '');
+  const join = (d, h) => d + (hoursText(h) ? ' ' + hoursText(h) : '');
+  if (w.day) return join(dayWord(w.day), w);
+  const ds = weekdays(w);
+  if (!ds.length) return join('qualquer dia', w);
+  const same = ds.every((d) => hoursText(w.days[d]) === hoursText(w.days[ds[0]]));
+  const list = (a) => a.join(', ').replace(/, ([^,]*)$/, ' e $1');
+  return same ? join(list(ds.map((d) => WDL[d])), w.days[ds[0]]) : list(ds.map((d) => (hoursText(w.days[d]) ? join(WDL[d], w.days[d]) : WDL[d] + ' em qualquer horário')));
 }
 // Que horas ela caberia na vaga que abriu (slot = { day, time, dur }); '' se não serve.
-// O serviço dela pode ser mais longo que a vaga, desde que caiba no tempo livre em volta.
+// O atendimento dela inteiro tem que caber no horário que ela pode e no tempo livre em volta da vaga.
 export function waitFit(data, w, slot) {
-  if (slot.day < today() || (w.day ? w.day !== slot.day : (w.wds || []).length && !w.wds.includes(pd(slot.day).getDay()))) return '';
+  if (slot.day < today() || (waitLast(w) && slot.day > waitLast(w)) || (w.day && w.day !== slot.day)) return '';
+  const h = !w.day && weekdays(w).length ? w.days[pd(slot.day).getDay()] : w;
+  if (!h) return '';
   const len = waitDur(data, w), b = toMin(slot.time), e = b + (slot.dur || 30);
-  const p = PERIODS[w.period];
   const n = new Date(), nowMin = slot.day === today() ? n.getHours() * 60 + n.getMinutes() : -1;
-  const exact = b > nowMin && b + len <= Math.max(e, toMin(data.settings.end || '19:00')) && !clashOf(data, { day: slot.day, time: slot.time, dur: len });
-  return (exact ? [slot.time] : []).concat(freeTimes(data, slot.day, len))
-    .find((t) => { const m = toMin(t); return m < e && m + len > b && (!p || (m >= p[2] && m < p[3])); }) || '';
+  const lastEnd = Math.max(e, toMin(data.settings.end || '19:00'));
+  // além dos horários de meia em meia hora: a hora exata da vaga e a hora em que ela já pode
+  const exact = [slot.time, h.from].filter((t) => t && toMin(t) >= b && toMin(t) > nowMin && toMin(t) + len <= lastEnd && !clashOf(data, { day: slot.day, time: t, dur: len }));
+  return exact.concat(freeTimes(data, slot.day, len))
+    .find((t) => { const m = toMin(t); return m < e && m + len > b && (!h.from || m >= toMin(h.from)) && (!h.to || m + len <= toMin(h.to)); }) || '';
 }
-// Quem está esperando e cabe na vaga, por ordem de chegada (menos quem acabou de desmarcar)
-export const waitMatches = (data, slot, except = {}) => (data.waits || [])
-  .filter((w) => !(except.clientId && w.clientId === except.clientId) && !(except.leadId && w.leadId === except.leadId))
-  .map((w) => ({ w, time: waitFit(data, w, slot) })).filter((x) => x.time)
-  .sort((x, y) => (x.w.createdAt < y.w.createdAt ? -1 : 1));
+// Quem está esperando e cabe na vaga (menos quem acabou de desmarcar), na ordem de chamar:
+// 1) prazo acabando (até 7 dias depois da vaga), o mais perto primeiro; 2) Fiel e VIP; 3) outras clientes; 4) leads e pessoas novas.
+// Empate: quem entrou primeiro na lista.
+export function waitMatches(data, slot, except = {}) {
+  const list = (data.waits || [])
+    .filter((w) => !(except.clientId && w.clientId === except.clientId) && !(except.leadId && w.leadId === except.leadId))
+    .map((w) => ({ w, time: waitFit(data, w, slot) })).filter((x) => x.time);
+  if (!list.length) return list;
+  const badge = Object.fromEntries(clientProfiles(data).map((c) => [c.id, c.badge]));
+  const limit = addD(slot.day, 7);
+  list.forEach((x) => {
+    x.badge = (x.w.clientId && badge[x.w.clientId]) || '';
+    x.last = waitLast(x.w) && waitLast(x.w) <= limit ? waitLast(x.w) : '';
+    x.rank = x.badge === 'Fiel' || x.badge === 'VIP' ? 0 : x.badge ? 1 : 2;
+  });
+  return list.sort((x, y) => {
+    const p = x.last || '9', q = y.last || '9';
+    return p !== q ? (p < q ? -1 : 1) : x.rank - y.rank || (x.w.createdAt < y.w.createdAt ? -1 : 1);
+  });
+}
 
 // Aviso para horário digitado à mão (não bloqueia, só avisa)
 export function timeWarning(data, day, time, len, ignoreId, past) {

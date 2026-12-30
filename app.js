@@ -6,7 +6,7 @@ import {
   money, num, fmt2, waLink, waNumber, homeDDD, phoneKey, phoneHint, maskPhone, maskBday, bdayOk, emptyData, payDay, apptName, apptPhone, freeTimes, timeWarning,
   clientProfiles, rhythmLine, lastShort, clientMessage, lateUnpaid, clashOf, keptDay, keptIn, moneyIn, sumIn,
   msgTpl, fillMsg, msgText, apptVals, personVals, confirmText, stampChanges, mergeData,
-  PERIODS, dayWord, waitGone, waitWhen, waitMatches
+  dayWord, waitDur, waitGone, waitWhen, waitMatches
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
 import { buildSheets, saveSheets } from './exportar.js';
@@ -1071,13 +1071,13 @@ function SlotSheet({ data, s, open, close, update }) {
     });
   };
   return html`<${Sheet} title=${'Vagou ' + dayWord(slot.day) + ' às ' + slot.time} onClose=${s.back ? () => open(s.back) : close}>
-    <p class="muted small">${list.length ? 'Quem da lista de espera cabe nesse horário, por ordem de chegada. Chame no WhatsApp e, quando ela aceitar, toque em Marcar.' : 'Ninguém mais da lista de espera cabe nesse horário.'}</p>
-    ${list.map(({ w, time }) => {
+    <p class="muted small">${list.length ? 'Quem cabe nesse horário. Primeiro quem tem prazo acabando, depois Fiel e VIP, outras clientes e, por último, leads. Quando ela aceitar, toque em Marcar.' : 'Ninguém mais da lista de espera cabe nesse horário.'}</p>
+    ${list.map(({ w, time, badge, last }) => {
       const called = w.called && w.called.day === slot.day && w.called.time === time;
       const booked = waitBooked(data, w);
       return html`<article class="card" key=${w.id}>
         <div class="row between start">
-          <div class="col grow"><strong>${apptName(data, w)}</strong><span class="muted small">${w.services.join(' + ')}</span><span class="muted small">Pode ${waitWhen(w)}</span>${w.note ? html`<span class="small">${w.note}</span>` : null}${booked ? html`<span class="small amber">${booked}</span>` : null}</div>
+          <div class="col grow"><span class="row gap6 wrap"><strong>${apptName(data, w)}</strong>${badge ? html`<${Badge} name=${badge} />` : html`<span class="badge" style=${{ background: 'var(--seg)', color: 'var(--muted)' }}>${w.leadId ? 'Lead' : 'Pessoa nova'}</span>`}</span><span class="muted small">${w.services.join(' + ')}</span><span class="muted small">Pode ${waitWhen(w)}</span>${last ? html`<span class="small amber">${w.day ? 'Só serve nesse dia' : 'Prazo: até ' + dayWord(last)}</span>` : null}${w.note ? html`<span class="small">${w.note}</span>` : null}${booked ? html`<span class="small amber">${booked}</span>` : null}</div>
           <div class="st-col"><strong class="time">${time}</strong>${called ? html`<span class="badge" style=${{ background: '#E3F4EA', color: '#0F6B3A' }}>Chamada</span>` : null}</div>
         </div>
         <div class="row gap"><button class="btn small wa grow" onClick=${() => call(w, time)}><${Icon} d=${P.wa} size=${16} /> ${called ? 'Chamar de novo' : 'Chamar'}</button><button class="btn small primary grow" onClick=${() => open(waitAppt(w, { day: slot.day, time }))}>Marcar</button></div>
@@ -1091,17 +1091,30 @@ function WaitListSheet({ data, s, open, close }) {
   return html`<${Sheet} title="Lista de espera" onClose=${close} footer=${html`<button class="btn primary" onClick=${() => open({ type: 'waitForm', back: s })}><${Icon} d=${P.plus} /> Pôr alguém na lista</button>`}>
     <p class="muted small">${list.length ? 'Quando alguém desmarcar ou remarcar, o app mostra quem daqui cabe no horário que vagou.' : 'Ninguém esperando. Ponha aqui quem queria um horário que não tinha: quando alguém desmarcar, o app mostra quem cabe na vaga.'}</p>
     ${list.map((w) => { const booked = waitBooked(data, w); return html`<article class="card" key=${w.id}>
-      <div class="col"><strong>${apptName(data, w)}</strong><span class="muted small">${w.services.join(' + ')}</span>${waitGone(w) ? html`<span class="small amber">Queria ${dayLabel(w.day)}, que já passou</span>` : html`<span class="muted small">Pode ${waitWhen(w)}</span>`}${w.note ? html`<span class="small">${w.note}</span>` : null}${booked ? html`<span class="small amber">${booked}</span>` : null}</div>
+      <div class="col"><strong>${apptName(data, w)}</strong><span class="muted small">${w.services.join(' + ')}</span>${waitGone(w) ? html`<span class="small amber">${w.day ? 'Queria ' + dayLabel(w.day) + ', que já passou' : 'O prazo dela acabou ' + dayLabel(w.until)}</span>` : html`<span class="muted small">Pode ${waitWhen(w)}</span>${w.until ? html`<span class="muted small">Prazo: até ${dayWord(w.until)}</span>` : null}`}${w.note ? html`<span class="small">${w.note}</span>` : null}${booked ? html`<span class="small amber">${booked}</span>` : null}</div>
       <div class="row gap"><button class="btn small ghost grow" onClick=${() => open({ type: 'waitForm', id: w.id, back: s })}>Editar ou tirar</button><button class="btn small primary grow" onClick=${() => open(waitAppt(w, w.day && !waitGone(w) ? { day: w.day } : {}))}>Marcar</button></div>
     </article>`; })}
   </${Sheet}>`;
 }
 
+// Horário que ela pode num dia: qualquer um ou de tal hora até tal hora (v = { any, from, to })
+function WaitHours({ v, set, label }) {
+  return html`<div class="col gap6">
+    <div class="pills"><${Pill} small on=${v.any} onClick=${() => set({ ...v, any: true })}>Qualquer horário</${Pill}><${Pill} small on=${!v.any} onClick=${() => set({ ...v, any: false })}>Escolher horário</${Pill}></div>
+    ${v.any ? null : html`<div class="grid2">
+      <${Field} label="A partir das"><input type="time" aria-label=${'A partir das' + label} value=${v.from} onInput=${(e) => set({ ...v, from: e.target.value })} /></${Field}>
+      <${Field} label="Terminar até"><input type="time" aria-label=${'Terminar até' + label} value=${v.to} onInput=${(e) => set({ ...v, to: e.target.value })} /></${Field}>
+    </div>`}
+  </div>`;
+}
+const hoursIn = (h) => ({ any: !(h.from || h.to), from: h.from || '', to: h.to || '' });
+const hoursOut = (v) => (v.any ? { from: '', to: '' } : { from: v.from, to: v.to });
+
 function WaitForm({ data, s, open, close, update, toast }) {
   const w = s.id ? (data.waits || []).find((x) => x.id === s.id) : null;
   const [st, setSt] = useState(() => ({
-    person: '', query: '', newName: '', newPhone: '', services: [], mode: 'qualquer', wds: [], day: '', period: '', note: '',
-    ...(w ? { services: w.services.slice(), mode: w.day ? 'dia' : (w.wds || []).length ? 'semana' : 'qualquer', wds: w.wds || [], day: w.day || '', period: w.period || '', note: w.note || '' } : {}), ...(s.init || {})
+    person: '', query: '', newName: '', newPhone: '', services: [], mode: 'qualquer', days: {}, day: '', hours: hoursIn({}), until: '', note: '',
+    ...(w ? { services: w.services.slice(), mode: w.day ? 'dia' : Object.keys(w.days || {}).length ? 'semana' : 'qualquer', days: Object.fromEntries(Object.entries(w.days || {}).map(([d, h]) => [d, hoursIn(h)])), day: w.day || '', hours: hoursIn(w), until: w.until || '', note: w.note || '' } : {}), ...(s.init || {})
   }));
   const set = (p) => setSt((x) => ({ ...x, ...p }));
   const flip = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : list.concat([v]));
@@ -1116,13 +1129,21 @@ function WaitForm({ data, s, open, close, update, toast }) {
   const isNew = st.person === 'new';
   // serviço que saiu da tabela continua aparecendo para poder ser tirado
   const names = data.services.map((x) => x.name).concat(((w && w.services) || []).filter((n) => !data.services.some((x) => x.name === n)));
+  const wds = Object.keys(st.days).sort();
+  const len = waitDur(data, st);
+  // confere um horário: os dois campos vazios, invertido ou curto demais para o serviço
+  const badHours = (v, where) => v.any ? '' : !v.from && !v.to ? 'Digite o horário' + where + ' ou toque em Qualquer horário.'
+    : v.from && v.to && toMin(v.to) <= toMin(v.from) ? 'O horário' + where + ' termina antes de começar.'
+    : v.from && v.to && toMin(v.to) - toMin(v.from) < len ? 'O serviço leva ' + len + ' min e não cabe no horário' + where + '.' : '';
   const missing = !w && !picked && !(isNew && st.newName.trim()) ? (isNew ? 'Digite o nome dela.' : 'Escolha quem está esperando.')
     : !st.services.length ? 'Escolha pelo menos um serviço.'
-    : st.mode === 'semana' && !st.wds.length ? 'Escolha os dias da semana.'
-    : st.mode === 'dia' && !(st.day >= today()) ? 'Escolha um dia a partir de hoje.' : '';
+    : st.mode === 'semana' && !wds.length ? 'Escolha os dias da semana.'
+    : st.mode === 'dia' && !(st.day >= today()) ? 'Escolha um dia a partir de hoje.'
+    : (st.mode === 'semana' ? wds.map((d) => badHours(st.days[d], ' de ' + WDL[d])).find(Boolean) : badHours(st.hours, ''))
+    || (st.mode !== 'dia' && st.until && st.until < today() ? 'O prazo já passou.' : '');
   const save = () => {
     if (missing) return;
-    const v = { services: st.services, day: st.mode === 'dia' ? st.day : '', wds: st.mode === 'semana' ? st.wds : [], period: st.period, note: st.note.trim() };
+    const v = { services: st.services, day: st.mode === 'dia' ? st.day : '', days: st.mode === 'semana' ? Object.fromEntries(wds.map((d) => [d, hoursOut(st.days[d])])) : {}, ...(st.mode === 'semana' ? { from: '', to: '' } : hoursOut(st.hours)), until: st.mode === 'dia' ? '' : st.until, note: st.note.trim() };
     let name = w ? apptName(data, w) : '';
     if (w) update((n) => { Object.assign(n.waits.find((x) => x.id === w.id), v); });
     else {
@@ -1154,14 +1175,15 @@ function WaitForm({ data, s, open, close, update, toast }) {
     </div>
     <div class="section"><h3>Que dia ela pode?</h3>
       <div class="pills">${[['qualquer', 'Qualquer dia'], ['semana', 'Dias da semana'], ['dia', 'Um dia só']].map(([k, label]) => html`<${Pill} on=${st.mode === k} onClick=${() => set({ mode: k })}>${label}</${Pill}>`)}</div>
-      ${st.mode === 'semana' ? html`<div class="week">${WDS.map((d, i) => html`<button type="button" class=${'wday wait-wd' + (st.wds.includes(i) ? ' on' : '')} aria-pressed=${st.wds.includes(i) ? 'true' : 'false'} onClick=${() => set({ wds: flip(st.wds, i) })}><span class="small">${d}</span></button>`)}</div>` : null}
+      ${st.mode === 'semana' ? html`<div class="week">${WDS.map((d, i) => html`<button type="button" class=${'wday wait-wd' + (st.days[i] ? ' on' : '')} aria-pressed=${st.days[i] ? 'true' : 'false'} onClick=${() => { const days = { ...st.days }; if (days[i]) delete days[i]; else days[i] = hoursIn({}); set({ days }); }}><span class="small">${d}</span></button>`)}</div>` : null}
       ${st.mode === 'dia' ? html`<${Field} label="Dia"><input type="date" min=${today()} value=${st.day} onInput=${(e) => set({ day: e.target.value })} /></${Field}>` : null}
     </div>
-    <div class="section"><h3>Que horas?</h3>
-      <div class="pills"><${Pill} on=${!st.period} onClick=${() => set({ period: '' })}>Qualquer hora</${Pill}>${Object.keys(PERIODS).map((k) => html`<${Pill} on=${st.period === k} onClick=${() => set({ period: k })}>${PERIODS[k][0]}</${Pill}>`)}</div>
-      <span class="muted small">Manhã até 12h, tarde das 12h às 18h, noite depois das 18h.</span>
-    </div>
-    <${Field} label="Observação"><input value=${st.note} onInput=${(e) => set({ note: e.target.value })} placeholder="Ex.: precisa antes do casamento" /></${Field}>
+    ${st.mode === 'semana' ? wds.map((d) => html`<div class="section" key=${d}><h3>${WDL[d]}: que horas?</h3>
+      <${WaitHours} v=${st.days[d]} set=${(v) => set({ days: { ...st.days, [d]: v } })} label=${' de ' + WDL[d]} />
+      ${wds.length > 1 && !st.days[d].any && (st.days[d].from || st.days[d].to) && wds.some((x) => JSON.stringify(st.days[x]) !== JSON.stringify(st.days[d])) ? html`<button type="button" class="link small self-start" onClick=${() => set({ days: Object.fromEntries(wds.map((x) => [x, { ...st.days[d] }])) })}>Usar este horário nos outros dias</button>` : null}
+    </div>`) : html`<div class="section"><h3>Que horas?</h3><${WaitHours} v=${st.hours} set=${(v) => set({ hours: v })} label="" /></div>`}
+    ${st.mode === 'dia' ? null : html`<${Field} label="Até quando serve? (opcional)" hint="Depois desse dia o app para de sugerir. Ex.: precisa antes de uma festa."><input type="date" min=${today()} value=${st.until} onInput=${(e) => set({ until: e.target.value })} /></${Field}>`}
+    <${Field} label="Observação"><input value=${st.note} onInput=${(e) => set({ note: e.target.value })} placeholder="Ex.: quer cor nude" /></${Field}>
     ${w ? html`<button class="btn danger-ghost" onClick=${remove}>Tirar da lista de espera</button>` : null}
   </${Sheet}>`;
 }
