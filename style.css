@@ -93,6 +93,10 @@ a { color: var(--accent); }
 .bar { display: flex; flex-direction: column; gap: 4px; }
 .track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .fill { height: 100%; background: var(--accent); border-radius: 4px; }
+.goal .track, .goal .fill { display: block; }
+.goal .track { margin: 4px 0; }
+.fill.done { background: var(--green); }
+.card.line.plain.goal-new { background: var(--surf); }
 
 /* ---------- botões ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: var(--r-btn); border: 1px solid transparent; font-weight: 600; font-size: 15px; text-decoration: none; background: var(--surf); color: var(--ink); }
