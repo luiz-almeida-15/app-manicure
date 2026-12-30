@@ -9,6 +9,7 @@ import {
   PERIODS, dayWord, waitGone, waitWhen, waitMatches
 } from './lib.js';
 import { readFiles, guessOwner, buildCandidates, applyImport } from './importer.js';
+import { buildSheets, saveSheets } from './exportar.js';
 
 const ACCENT = '#B23A64';
 const isStandalone = () => window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -405,7 +406,7 @@ function SheetRouter({ sheet, ctx }) {
     msg: MsgSheet, group: GroupSheet, conta: ContaSheet, newAppt: NewApptSheet, resched: ReschedSheet, pay: PaySheet,
     cal: CalSheet, leadForm: LeadForm, clientForm: ClientForm, client: ClientSheet, svc: ServiceForm, gasto: GastoForm,
     filters: FiltersSheet, appt: ApptMenu, deposit: DepositSheet, cancelView: CancelSheet, apptView: ApptView, install: InstallSheet, importWa: ImportSheet,
-    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet,
+    msgs: MsgsSheet, msgEdit: MsgEditSheet, pickPay: PickPaySheet, menu: MenuSheet, goal: GoalSheet, exportar: ExportSheet,
     waitlist: WaitListSheet, waitForm: WaitForm, slot: SlotSheet
   };
   const C = M[sheet.type];
@@ -468,6 +469,7 @@ function Inicio(ctx) {
         <button class="card stat tap" onClick=${() => go('fin', 'gastos')}><span class="muted small">Gastos</span><strong>${money(spent)}</strong></button>
         <button class="card stat tap" onClick=${() => go('fin', 'analise')}><span class="muted small">Lucro</span><strong class=${received - spent < 0 ? 'amber' : 'green'}>${money(received - spent)}</strong></button>
       </div>
+      <${GoalCard} data=${data} month=${month} received=${received} open=${open} />
       ${late.length ? html`<button class="card line plain late-line" onClick=${() => go('fin', 'atrasados')}>
         <span class="grow col left"><strong class="small">${late.length === 1 ? '1 atendimento' : late.length + ' atendimentos'} de semanas anteriores sem pagamento</strong><span class="small amber">${money(late.reduce((t, a) => t + due(a), 0))} a receber. Toque para ver.</span></span>
         <${Icon} d=${P.right} />
@@ -498,6 +500,48 @@ function Inicio(ctx) {
       </div>
     </section>
 `;
+}
+
+// Meta do mês: quanto ela quer receber (settings.goal, vale para todos os meses até ela mudar) e quanto falta
+function GoalCard({ data, month, received, open }) {
+  const goal = num(data.settings.goal);
+  const mName = MONTHS[Number(month.slice(5, 7)) - 1];
+  const edit = () => open({ type: 'goal' });
+  if (!(goal > 0)) return html`<button class="card line plain goal-new" onClick=${edit}>
+    <span class="grow col left"><strong class="small">Definir meta do mês</strong><span class="muted small">Diga quanto quer faturar e veja aqui quanto falta.</span></span>
+    <${Icon} d=${P.right} />
+  </button>`;
+  const miss = Math.round((goal - received) * 100) / 100;
+  const pct = Math.max(0, Math.min(100, Math.floor((received / goal) * 100)));
+  // o que ainda vai entrar dos atendimentos deste mês (mesma conta da previsão da Análise)
+  const booked = data.appts.filter((a) => !a.paid && a.day.slice(0, 7) === month).reduce((t, a) => t + (data.settings.paidBy === 'pay' ? due(a) : (a.price || 0)), 0);
+  const after = Math.round((miss - booked) * 100) / 100;
+  return html`<button class="card stat tap goal" onClick=${edit}>
+    <span class="row between baseline"><span class="muted small">Meta de ${mName}</span><span class="muted small">${money(goal)} ›</span></span>
+    <strong class=${miss <= 0 ? 'green' : ''}>${miss > 0 ? 'Faltam ' + money(miss) : miss < 0 ? 'Meta batida! ' + money(-miss) + ' a mais' : 'Meta batida!'}</strong>
+    <span class="track" aria-hidden="true"><span class=${'fill' + (miss <= 0 ? ' done' : '')} style=${{ width: pct + '%' }} /></span>
+    <span class="muted small">${pct}% da meta${miss > 0 && booked > 0 ? (after > 0 ? '. Recebendo os horários já marcados, faltam ' + money(after) + '.' : '. Recebendo os horários já marcados, você bate a meta.') : ''}</span>
+  </button>`;
+}
+
+function GoalSheet({ data, close, update, toast }) {
+  const cur = num(data.settings.goal);
+  const [v, setV] = useState(() => (cur > 0 ? fmt2(cur).replace(',00', '') : ''));
+  const amount = num(v);
+  const T = today(), lastM = iso(new Date(pd(T).getFullYear(), pd(T).getMonth() - 1, 1)).slice(0, 7);
+  const last = sumIn(moneyIn(data, (d) => d.slice(0, 7) === lastM));
+  const save = () => {
+    if (!(amount > 0)) return;
+    update((n) => { n.settings.goal = amount; });
+    toast('Meta de ' + money(amount) + ' por mês salva.');
+    close();
+  };
+  const remove = () => { update((n) => { delete n.settings.goal; }); toast('Meta removida.'); close(); };
+  return html`<${Sheet} title="Meta do mês" onClose=${close} footer=${html`<button class="btn primary" disabled=${!(amount > 0)} onClick=${save}>Salvar meta</button>`}>
+    <${Field} label="Quanto você quer faturar por mês?" hint=${last > 0 ? 'Em ' + MONTHS[Number(lastM.slice(5, 7)) - 1] + ' você recebeu ' + money(last) + '.' : ''}><div class="money-in wide"><span>R$</span><input inputmode="decimal" placeholder="Ex.: 4.000" value=${v} onInput=${(e) => setV(e.target.value)} /></div></${Field}>
+    <p class="muted small">Conta o que você recebeu, sem descontar os gastos. A meta se repete todo mês até você mudar.</p>
+    ${cur > 0 ? html`<button class="link self-start" onClick=${remove}>Remover meta</button>` : null}
+  </${Sheet}>`;
 }
 
 // Menu do botão com as iniciais: atalhos rápidos a um toque + Minha conta.
@@ -1923,6 +1967,7 @@ function ContaSheet({ data, update, close, go, open, user, sync, onSignOut, onDe
     <div class="stack">
       <button class="btn ghost" onClick=${() => go('servicos')}>Serviços e preços</button>
       <button class="btn ghost" onClick=${() => open({ type: 'msgs' })}>Minhas mensagens</button>
+      <button class="btn ghost" onClick=${() => open({ type: 'exportar' })}>Exportar para planilha</button>
       ${!isStandalone() ? html`<button class="btn ghost" onClick=${() => open({ type: 'install' })}>Instalar na tela de início</button>` : null}
       ${S.CLOUD ? html`<button class="btn danger-ghost" onClick=${onSignOut}>Sair da conta</button>` : null}
     </div>
@@ -1949,6 +1994,37 @@ function DeleteAccount({ onDeleted }) {
     ${err ? html`<p class="error" role="alert">${err}</p>` : null}
     <div class="row gap"><button type="button" class="btn small danger" disabled=${!ok || busy} onClick=${go}>${busy ? 'Apagando…' : 'Apagar para sempre'}</button><button type="button" class="btn small ghost" onClick=${() => { setAsk(false); setTyped(''); }}>Não</button></div>
   </div>`;
+}
+
+// ---------- Exportar para planilha ----------
+function ExportSheet({ data, open, close, toast }) {
+  const sheets = useMemo(() => buildSheets(data), [data]);
+  const [busy, setBusy] = useState(false);
+  const count = Object.fromEntries(sheets.map((x) => [x.name, x.rows.length]));
+  const mobile = isIOS() || /android/i.test(navigator.userAgent);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await saveSheets(sheets, mobile);
+      if (r !== 'cancelled') { toast(r === 'shared' ? 'Planilha pronta.' : 'Planilha baixada.'); close(); }
+    } catch (e) { toast('Não deu para gerar a planilha. Tente de novo.'); }
+    setBusy(false);
+  };
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  return html`<${Sheet} title="Exportar para planilha" onClose=${() => open({ type: 'conta' })} footer=${html`<button class="btn primary" disabled=${busy} onClick=${save}><${Icon} d=${mobile ? P.share : P.download} /> ${busy ? 'Abrindo…' : 'Gerar planilha'}</button>`}>
+    <p class="muted small">Um arquivo com tudo desde o começo, que abre no Excel, no Numbers e no Google Planilhas.</p>
+    <div class="card">
+      <h2>O que vai no arquivo</h2>
+      <dl class="facts">
+        <dt>Clientes</dt><dd>${plural(count.Clientes, 'cliente', 'clientes')}</dd>
+        <dt>Recebido</dt><dd>${plural(count.Recebido, 'recebimento', 'recebimentos')}</dd>
+        <dt>Gastos</dt><dd>${plural(count.Gastos, 'gasto', 'gastos')}</dd>
+        <dt>Resumo por mês</dt><dd>${plural(count['Resumo por mês'], 'mês', 'meses')}</dd>
+      </dl>
+    </div>
+    ${mobile ? html`<p class="small">${isIOS() ? html`Para guardar no iPhone, escolha <strong>Salvar em Arquivos</strong>. Também dá para mandar por WhatsApp ou e-mail.` : 'Se o celular não abrir as opções de envio, o arquivo vai para Downloads.'}</p>` : null}
+    <p class="muted small">O arquivo tem nome e telefone das suas clientes: guarde em um lugar só seu.</p>
+  </${Sheet}>`;
 }
 
 // ---------- Minhas mensagens ----------
