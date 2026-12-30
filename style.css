@@ -93,6 +93,10 @@ a { color: var(--accent); }
 .bar { display: flex; flex-direction: column; gap: 4px; }
 .track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .fill { height: 100%; background: var(--accent); border-radius: 4px; }
+.goal .track, .goal .fill { display: block; }
+.goal .track { margin: 4px 0; }
+.fill.done { background: var(--green); }
+.card.line.plain.goal-new { background: var(--surf); }
 
 /* ---------- botões ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 16px; border-radius: var(--r-btn); border: 1px solid transparent; font-weight: 600; font-size: 15px; text-decoration: none; background: var(--surf); color: var(--ink); }
@@ -319,3 +323,9 @@ input:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2p
 .ag-tools .seg { padding: 3px; }
 .ag-tools .seg button { min-height: 36px; font-size: 13px; }
 .ag-new { white-space: nowrap; padding: 0 14px; }
+.ag-wait { padding: 0 12px; min-height: 44px; font-size: 14px; gap: 6px; flex: 0 0 auto; }
+.ag-wait-n { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 12px; line-height: 20px; }
+.wait-wd { min-height: 44px; }
+.ag-month { padding: 0 8px; white-space: nowrap; }
+@media (max-width: 400px) { .ag-month { font-size: 14px; } .ag-month svg { display: none; } }
+@media (max-width: 350px) { .ag-month { font-size: 13px; line-height: 1.2; white-space: normal; } }
