@@ -1,6 +1,7 @@
 # App da Manicure
 
-App web instalável (PWA) para manicures autônomas: agenda, leads, clientes, caixa e gastos.
+App web instalável (PWA) para manicures autônomas: agenda com lista de espera, leads, clientes com lembrete de retorno,
+caixa com meta do mês, gastos e exportação para planilha.
 Funciona no Safari do iPhone ("Adicionar à Tela de Início") e no Android.
 
 - Sem etapa de build: HTML, CSS e JavaScript puros (Preact + htm em `vendor/`).
